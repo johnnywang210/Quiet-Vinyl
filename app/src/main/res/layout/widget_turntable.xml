@@ -1,0 +1,511 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tt_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent">
+
+    <!-- 獨立機身底板圖層（支援 0%～100% 獨立透明度調整） -->
+    <ImageView
+        android:id="@+id/tt_chassis_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:src="@drawable/bg_tt_chassis"
+        android:contentDescription="Turntable Chassis" />
+
+    <!-- ==================== 模式一：正方形（2×2 / 3×3，置中唱盤＋右上點擊唱臂控歌） ==================== -->
+    <FrameLayout
+        android:id="@+id/tt_mode_square"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/tt_sq_disc_image"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:contentDescription="Square Turntable Platter" />
+
+        <ProgressBar
+            android:id="@+id/tt_sq_sheen_spinner"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:maxWidth="600dp"
+            android:maxHeight="600dp"
+            android:indeterminate="true"
+            android:indeterminateOnly="true"
+            android:indeterminateDuration="9000"
+            android:interpolator="@android:anim/linear_interpolator"
+            android:indeterminateDrawable="@drawable/widget_vinyl_sheen"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/tt_sq_arm_image"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:contentDescription="Square Turntable Tonearm" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:weightSum="100">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="44"
+                android:orientation="horizontal"
+                android:weightSum="100">
+
+                <FrameLayout
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="58" />
+
+                <FrameLayout
+                    android:id="@+id/tt_sq_arm_hitbox"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="42"
+                    android:background="@android:color/transparent" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="56" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- ==================== 模式二～四：橫向長方形（3×2 橫中 ／ 4×3 橫寬 ／ 4×2、5×2 超寬） ==================== -->
+    <FrameLayout
+        android:id="@+id/tt_mode_rect"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="visible">
+
+        <RelativeLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:padding="8dp">
+
+            <ImageView
+                android:id="@+id/tt_disc_image"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:layout_alignParentStart="true"
+                android:layout_alignParentTop="true"
+                android:layout_alignParentBottom="true"
+                android:adjustViewBounds="true"
+                android:scaleType="fitXY"
+                android:contentDescription="Turntable Platter" />
+
+            <ProgressBar
+                android:id="@+id/tt_sheen_spinner"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:layout_alignStart="@id/tt_disc_image"
+                android:layout_alignEnd="@id/tt_disc_image"
+                android:layout_alignTop="@id/tt_disc_image"
+                android:layout_alignBottom="@id/tt_disc_image"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:maxWidth="600dp"
+                android:maxHeight="600dp"
+                android:indeterminate="true"
+                android:indeterminateOnly="true"
+                android:indeterminateDuration="9000"
+                android:interpolator="@android:anim/linear_interpolator"
+                android:indeterminateDrawable="@drawable/widget_turntable_sheen"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/tt_arm_image"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_alignParentStart="true"
+                android:layout_alignParentTop="true"
+                android:layout_alignParentBottom="true"
+                android:scaleType="fitStart"
+                android:contentDescription="Turntable Tonearm" />
+        </RelativeLayout>
+
+        <!-- 3×2 橫向中長：右側垂直置中三顆隱形圓鈕（無歌名） -->
+        <LinearLayout
+            android:id="@+id/tt_btns_medium"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical|end"
+            android:layout_marginEnd="18dp"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/tt_med_btn_prev"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:scaleType="fitXY"
+                android:src="@drawable/bg_tt_stealth_btn"
+                android:contentDescription="Previous" />
+
+            <ImageView
+                android:id="@+id/tt_med_btn_play_pause"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginTop="11dp"
+                android:layout_marginBottom="11dp"
+                android:scaleType="fitXY"
+                android:src="@drawable/bg_tt_stealth_btn"
+                android:contentDescription="Play or Pause" />
+
+            <ImageView
+                android:id="@+id/tt_med_btn_next"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:scaleType="fitXY"
+                android:src="@drawable/bg_tt_stealth_btn"
+                android:contentDescription="Next" />
+        </LinearLayout>
+
+        <!-- 4×2 / 5×2 超寬長方形：右側三顆圓鈕垂直置中＋歌名左移進中下空位 -->
+        <FrameLayout
+            android:id="@+id/tt_controls_wide_short"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical|end"
+                android:layout_marginEnd="24dp"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:id="@+id/tt_ws_btn_prev"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/bg_tt_stealth_btn"
+                    android:contentDescription="Previous" />
+
+                <ImageView
+                    android:id="@+id/tt_ws_btn_play_pause"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="12dp"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/bg_tt_stealth_btn"
+                    android:contentDescription="Play or Pause" />
+
+                <ImageView
+                    android:id="@+id/tt_ws_btn_next"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/bg_tt_stealth_btn"
+                    android:contentDescription="Next" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:layout_marginEnd="82dp"
+                android:layout_marginBottom="24dp"
+                android:gravity="end"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tt_ws_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxWidth="188dp"
+                    android:ellipsize="end"
+                    android:gravity="end"
+                    android:lineSpacingMultiplier="0.95"
+                    android:maxLines="2"
+                    android:text="Quiet Vinyl"
+                    android:textAlignment="viewEnd"
+                    android:textColor="#ECEFF4"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tt_ws_artist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:maxWidth="188dp"
+                    android:ellipsize="end"
+                    android:gravity="end"
+                    android:maxLines="1"
+                    android:text=""
+                    android:textAlignment="viewEnd"
+                    android:textColor="#8A92A0"
+                    android:textSize="14.5sp" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- 4×3 橫向標準高寬 -->
+        <FrameLayout
+            android:id="@+id/tt_controls_full_tall"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="visible">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="36dp"
+                android:layout_marginEnd="30dp"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:id="@+id/tt_btn_prev"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/bg_tt_stealth_btn"
+                    android:contentDescription="Previous" />
+
+                <ImageView
+                    android:id="@+id/tt_btn_play_pause"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginTop="14dp"
+                    android:layout_marginBottom="14dp"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/bg_tt_stealth_btn"
+                    android:contentDescription="Play or Pause" />
+
+                <ImageView
+                    android:id="@+id/tt_btn_next"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/bg_tt_stealth_btn"
+                    android:contentDescription="Next" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:layout_marginEnd="22dp"
+                android:layout_marginBottom="22dp"
+                android:gravity="end"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tt_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxWidth="176dp"
+                    android:ellipsize="end"
+                    android:gravity="end"
+                    android:lineSpacingMultiplier="0.95"
+                    android:maxLines="2"
+                    android:text="Quiet Vinyl"
+                    android:textAlignment="viewEnd"
+                    android:textColor="#ECEFF4"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tt_artist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:maxWidth="176dp"
+                    android:ellipsize="end"
+                    android:gravity="end"
+                    android:maxLines="1"
+                    android:text=""
+                    android:textAlignment="viewEnd"
+                    android:textColor="#8A92A0"
+                    android:textSize="14.5sp" />
+            </LinearLayout>
+        </FrameLayout>
+    </FrameLayout>
+
+    <!-- ==================== 模式五＆六：直立式長方形（2×3、3×4 直中 ／ 2×4、3×5 直長） ==================== -->
+    <FrameLayout
+        android:id="@+id/tt_mode_portrait"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+
+        <RelativeLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top">
+
+            <ImageView
+                android:id="@+id/tt_port_disc_image"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_alignParentTop="true"
+                android:layout_alignParentStart="true"
+                android:layout_alignParentEnd="true"
+                android:adjustViewBounds="true"
+                android:scaleType="fitXY"
+                android:contentDescription="Portrait Turntable Platter" />
+
+            <ProgressBar
+                android:id="@+id/tt_port_sheen_spinner"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:layout_alignStart="@id/tt_port_disc_image"
+                android:layout_alignEnd="@id/tt_port_disc_image"
+                android:layout_alignTop="@id/tt_port_disc_image"
+                android:layout_alignBottom="@id/tt_port_disc_image"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:maxWidth="600dp"
+                android:maxHeight="600dp"
+                android:indeterminate="true"
+                android:indeterminateOnly="true"
+                android:indeterminateDuration="9000"
+                android:interpolator="@android:anim/linear_interpolator"
+                android:indeterminateDrawable="@drawable/widget_vinyl_sheen"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/tt_port_arm_image"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:layout_alignStart="@id/tt_port_disc_image"
+                android:layout_alignEnd="@id/tt_port_disc_image"
+                android:layout_alignTop="@id/tt_port_disc_image"
+                android:layout_alignBottom="@id/tt_port_disc_image"
+                android:scaleType="fitXY"
+                android:contentDescription="Portrait Turntable Tonearm" />
+        </RelativeLayout>
+
+        <!-- 2×3 / 3×4 直立中長 -->
+        <LinearLayout
+            android:id="@+id/tt_port_btns_medium"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="30dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/tt_pm_btn_prev"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:scaleType="fitXY"
+                android:src="@drawable/bg_tt_stealth_btn"
+                android:contentDescription="Previous" />
+
+            <ImageView
+                android:id="@+id/tt_pm_btn_play_pause"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="18dp"
+                android:layout_marginEnd="18dp"
+                android:scaleType="fitXY"
+                android:src="@drawable/bg_tt_stealth_btn"
+                android:contentDescription="Play or Pause" />
+
+            <ImageView
+                android:id="@+id/tt_pm_btn_next"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:scaleType="fitXY"
+                android:src="@drawable/bg_tt_stealth_btn"
+                android:contentDescription="Next" />
+        </LinearLayout>
+
+        <!-- 2×4 / 3×5 直立長型 -->
+        <LinearLayout
+            android:id="@+id/tt_port_controls_tall"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="22dp"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tt_pt_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:gravity="center_horizontal"
+                android:lineSpacingMultiplier="0.95"
+                android:maxLines="2"
+                android:text="Quiet Vinyl"
+                android:textAlignment="center"
+                android:textColor="#ECEFF4"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tt_pt_artist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:ellipsize="end"
+                android:gravity="center_horizontal"
+                android:maxLines="1"
+                android:text=""
+                android:textAlignment="center"
+                android:textColor="#8A92A0"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/tt_pt_btn_prev"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/bg_tt_stealth_btn"
+                    android:contentDescription="Previous" />
+
+                <ImageView
+                    android:id="@+id/tt_pt_btn_play_pause"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="18dp"
+                    android:layout_marginEnd="18dp"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/bg_tt_stealth_btn"
+                    android:contentDescription="Play or Pause" />
+
+                <ImageView
+                    android:id="@+id/tt_pt_btn_next"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/bg_tt_stealth_btn"
+                    android:contentDescription="Next" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
+</FrameLayout>
