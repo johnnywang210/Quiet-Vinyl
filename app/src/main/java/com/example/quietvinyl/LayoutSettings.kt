@@ -62,7 +62,14 @@ data class LayoutTuning(
     val tonearmEnabled: Boolean = true,
     val tonearmAngleDeg: Float = 318f,
     val tonearmScale: Float = 1f,
-    val zoomAnchor: String = ZoomAnchor.AUTO.id
+    val zoomAnchor: String = ZoomAnchor.AUTO.id,
+    val lyricsEnabled: Boolean = true,
+    val lyricsAlpha: Float = 1f,
+    val lyricsScale: Float = 1f,
+    val lyricsLineGap: Float = 10f,
+    val lyricsWeight: Int = 700,
+    val lyricsOffsetX: Float = 0f,
+    val lyricsOffsetY: Float = 0f
 ) {
     companion object {
         fun defaultTonearmAngleFor(key: LayoutProfileKey, anchor: ZoomAnchor = ZoomAnchor.AUTO): Float {
@@ -112,7 +119,14 @@ object LayoutStorage {
         tonearmEnabled = prefs.getBoolean("${p}tonearmEnabled", def.tonearmEnabled),
         tonearmAngleDeg = prefs.getFloat("${p}tonearmAngleDeg", def.tonearmAngleDeg),
         tonearmScale = prefs.getFloat("${p}tonearmScale", def.tonearmScale),
-        zoomAnchor = prefs.getString("${p}zoomAnchor", def.zoomAnchor) ?: def.zoomAnchor
+        zoomAnchor = prefs.getString("${p}zoomAnchor", def.zoomAnchor) ?: def.zoomAnchor,
+        lyricsEnabled = prefs.getBoolean("${p}lyricsEnabled", def.lyricsEnabled),
+        lyricsAlpha = prefs.getFloat("${p}lyricsAlpha", def.lyricsAlpha).coerceIn(0.05f, 1f),
+        lyricsScale = prefs.getFloat("${p}lyricsScale", def.lyricsScale).coerceIn(0.60f, 1.60f),
+        lyricsLineGap = prefs.getFloat("${p}lyricsLineGap", def.lyricsLineGap).coerceIn(0f, 36f),
+        lyricsWeight = prefs.getInt("${p}lyricsWeight", def.lyricsWeight).coerceIn(300, 900),
+        lyricsOffsetX = prefs.getFloat("${p}lyricsOffsetX", def.lyricsOffsetX),
+        lyricsOffsetY = prefs.getFloat("${p}lyricsOffsetY", def.lyricsOffsetY)
     )
 
     private fun writeWithPrefix(
@@ -135,6 +149,13 @@ object LayoutStorage {
             .putFloat("${p}tonearmAngleDeg", tuning.tonearmAngleDeg)
             .putFloat("${p}tonearmScale", tuning.tonearmScale)
             .putString("${p}zoomAnchor", tuning.zoomAnchor)
+            .putBoolean("${p}lyricsEnabled", tuning.lyricsEnabled)
+            .putFloat("${p}lyricsAlpha", tuning.lyricsAlpha)
+            .putFloat("${p}lyricsScale", tuning.lyricsScale)
+            .putFloat("${p}lyricsLineGap", tuning.lyricsLineGap)
+            .putInt("${p}lyricsWeight", tuning.lyricsWeight)
+            .putFloat("${p}lyricsOffsetX", tuning.lyricsOffsetX)
+            .putFloat("${p}lyricsOffsetY", tuning.lyricsOffsetY)
     }
 
     fun loadAll(prefs: SharedPreferences): Map<LayoutProfileKey, LayoutTuning> {
@@ -178,7 +199,8 @@ object LayoutStorage {
         prefs: SharedPreferences,
         key: LayoutProfileKey,
         current: LayoutTuning,
-        category: Int
+        category: Int,
+        seekOnly: Boolean = false
     ): LayoutTuning {
         val anchor = ZoomAnchor.fromId(current.zoomAnchor)
         val def = LayoutTuning.defaultFor(key, anchor)
@@ -198,14 +220,118 @@ object LayoutStorage {
                 titleScale = def.titleScale,
                 marginOffsetX = def.marginOffsetX
             )
-            else -> current.copy(
-                seekOffsetY = def.seekOffsetY,
-                seekWidthScale = def.seekWidthScale,
-                controlsOffsetY = def.controlsOffsetY,
-                controlsScale = def.controlsScale
+            3 -> if (seekOnly) {
+                current.copy(
+                    seekOffsetY = def.seekOffsetY,
+                    seekWidthScale = def.seekWidthScale
+                )
+            } else {
+                current.copy(
+                    seekOffsetY = def.seekOffsetY,
+                    seekWidthScale = def.seekWidthScale,
+                    controlsOffsetY = def.controlsOffsetY,
+                    controlsScale = def.controlsScale
+                )
+            }
+            4 -> current.copy(
+                lyricsEnabled = def.lyricsEnabled,
+                lyricsAlpha = def.lyricsAlpha,
+                lyricsScale = def.lyricsScale,
+                lyricsLineGap = def.lyricsLineGap,
+                lyricsWeight = def.lyricsWeight,
+                lyricsOffsetX = def.lyricsOffsetX,
+                lyricsOffsetY = def.lyricsOffsetY
             )
+            else -> current
         }
         save(prefs, key, updated)
         return updated
+    }
+}
+
+/**
+ * 黑膠盤面物理細節設定（全域記憶：對角光效微幅呼吸、空白蠟區收尾弧線與四段刻字）
+ */
+enum class DeadWaxMode(val id: String, val label: String) {
+    NONE("none", "無"),
+    SPEC("spec", "規格"),
+    DURATION("duration", "曲長"),
+    CUSTOM("custom", "自訂");
+
+    companion object {
+        fun fromId(id: String?): DeadWaxMode =
+            entries.firstOrNull { it.id == id } ?: NONE
+    }
+}
+
+data class DiscStyleConfig(
+    val sheenBreath: Boolean = true,
+    val deadWaxArc: Boolean = true,
+    val deadWaxMode: String = DeadWaxMode.NONE.id,
+    val deadWaxCustom: String = "QUIET VINYL"
+)
+
+object DiscStyleStorage {
+    fun load(prefs: SharedPreferences): DiscStyleConfig = DiscStyleConfig(
+        sheenBreath = prefs.getBoolean("disc_sheen_breath", true),
+        deadWaxArc = prefs.getBoolean("disc_deadwax_arc", true),
+        deadWaxMode = prefs.getString("disc_deadwax_mode", DeadWaxMode.NONE.id) ?: DeadWaxMode.NONE.id,
+        deadWaxCustom = prefs.getString("disc_deadwax_custom", "QUIET VINYL") ?: "QUIET VINYL"
+    )
+
+    fun save(prefs: SharedPreferences, config: DiscStyleConfig) {
+        prefs.edit()
+            .putBoolean("disc_sheen_breath", config.sheenBreath)
+            .putBoolean("disc_deadwax_arc", config.deadWaxArc)
+            .putString("disc_deadwax_mode", config.deadWaxMode)
+            .putString("disc_deadwax_custom", config.deadWaxCustom)
+            .apply()
+    }
+
+    fun reset(prefs: SharedPreferences): DiscStyleConfig {
+        val def = DiscStyleConfig()
+        save(prefs, def)
+        return def
+    }
+}
+
+/**
+ * 搓唱片與拖曳唱臂手勢互動設定
+ */
+data class GestureConfig(
+    val discScrubEnabled: Boolean = true,
+    val tonearmScrubEnabled: Boolean = true,
+    val discScrubSecPerRev: Int = 30
+)
+
+object GestureStorage {
+    fun load(prefs: SharedPreferences): GestureConfig = GestureConfig(
+        discScrubEnabled = prefs.getBoolean("gesture_disc_scrub", true),
+        tonearmScrubEnabled = prefs.getBoolean("gesture_tonearm_scrub", true),
+        discScrubSecPerRev = prefs.getInt("gesture_disc_sec_per_rev", 30).coerceIn(10, 60)
+    )
+
+    fun save(prefs: SharedPreferences, config: GestureConfig) {
+        prefs.edit()
+            .putBoolean("gesture_disc_scrub", config.discScrubEnabled)
+            .putBoolean("gesture_tonearm_scrub", config.tonearmScrubEnabled)
+            .putInt("gesture_disc_sec_per_rev", config.discScrubSecPerRev.coerceIn(10, 60))
+            .apply()
+    }
+
+    fun reset(prefs: SharedPreferences): GestureConfig {
+        val def = GestureConfig()
+        save(prefs, def)
+        return def
+    }
+}
+
+/**
+ * 手動「純觀賞模式」預覽開關（隱藏控制膠囊、鎖定進度條與手勢）
+ */
+object PureViewStorage {
+    fun load(prefs: SharedPreferences): Boolean = prefs.getBoolean("pure_view_override", false)
+    fun save(prefs: SharedPreferences, enabled: Boolean) {
+        prefs.edit().putBoolean("pure_view_override", enabled).apply()
     }
 }

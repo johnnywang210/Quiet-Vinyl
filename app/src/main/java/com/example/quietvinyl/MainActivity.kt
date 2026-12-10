@@ -10,6 +10,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
@@ -31,6 +32,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,7 +77,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.random.Random
 
 private const val WAITING_TITLE = "等待播放中"
@@ -90,7 +96,8 @@ data class TrackUiState(
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 1L,
-    val lastUpdateElapsed: Long = 0L
+    val lastUpdateElapsed: Long = 0L,
+    val supportedActions: Long = -1L
 ) {
     val trackKey: String get() = "$title|$artist"
     fun toVisualSnapshot() = VinylVisualSnapshot(trackKey, title, artist, albumArt?.imageBitmap)
@@ -133,8 +140,22 @@ class MainActivity : ComponentActivity() {
         resumeTick++
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enableImmersiveFullscreen()
+    }
+
     private fun enableImmersiveFullscreen() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val lp = window.attributes
+            lp.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            window.attributes = lp
+        }
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.hide(WindowInsetsCompat.Type.systemBars())
         controller.systemBarsBehavior =
@@ -166,8 +187,11 @@ fun QuietVinylApp(
     var layoutTunings by remember { mutableStateOf(LayoutStorage.loadAll(prefs)) }
     var bgConfig by remember { mutableStateOf(BackgroundStorage.load(prefs)) }
     var burnInConfig by remember { mutableStateOf(BurnInStorage.load(prefs)) }
+    var discStyle by remember { mutableStateOf(DiscStyleStorage.load(prefs)) }
+    var gestureConfig by remember { mutableStateOf(GestureStorage.load(prefs)) }
+    var pureViewEnabled by remember { mutableStateOf(PureViewStorage.load(prefs)) }
 
-    var showCustomPanel by remember { mutableStateOf(false) }       // 長按歌名：排版
+    var showCustomPanel by remember { mutableStateOf(false) }       // 長按歌名：排版工作台
     var showAppearancePanel by remember { mutableStateOf(false) }   // 長按唱臂：外觀與護屏
     var isPreviewingBrightness by remember { mutableStateOf(false) }
     var previewJob by remember { mutableStateOf<Job?>(null) }
@@ -184,6 +208,47 @@ fun QuietVinylApp(
 
     var slideDirection by remember { mutableIntStateOf(1) }
     var isZoomedMode by rememberSaveable { mutableStateOf(false) }
+
+    // 播放／暫停樂觀即時狀態（避免等待系統回傳造成按鈕形變延遲或回彈）
+    var pendingPlayState by remember { mutableStateOf<Boolean?>(null) }
+    var pendingPlayUntilElapsed by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(trackState.isPlaying, pendingPlayState, pendingPlayUntilElapsed) {
+        val target = pendingPlayState ?: return@LaunchedEffect
+        if (trackState.isPlaying == target) {
+            pendingPlayState = null
+        } else {
+            val remain = (pendingPlayUntilElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            if (remain > 0L) delay(remain)
+            if (pendingPlayState == target) {
+                pendingPlayState = null
+            }
+        }
+    }
+
+    val effectiveIsPlaying = pendingPlayState ?: trackState.isPlaying
+
+    // 多平台動態權限判定（依當下播放器 PlaybackState.actions 位元遮罩精簡，不對所有 App 一刀切）
+    val hasValidActions = trackState.supportedActions > 0L
+    val canSkipPrev = !pureViewEnabled && (
+            !hasValidActions || (trackState.supportedActions and PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0L
+            )
+    val canSkipNext = !pureViewEnabled && (
+            !hasValidActions || (trackState.supportedActions and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L
+            )
+    val canPlayPause = !pureViewEnabled && (
+            !hasValidActions || (
+                    trackState.supportedActions and (
+                            PlaybackState.ACTION_PLAY_PAUSE or
+                                    PlaybackState.ACTION_PLAY or
+                                    PlaybackState.ACTION_PAUSE
+                            )
+                    ) != 0L
+            )
+    val canSeek = !pureViewEnabled && (
+            !hasValidActions || (trackState.supportedActions and PlaybackState.ACTION_SEEK_TO) != 0L
+            )
+    val showControlsCapsule = canPlayPause || canSkipPrev || canSkipNext
 
     // 動態主題色
     val selectedPreset = remember(selectedThemeId) {
@@ -337,6 +402,7 @@ fun QuietVinylApp(
             }
         }
     }
+
     var hdArtEnabled by remember {
         mutableStateOf(prefs.getBoolean("hd_art_enabled", true))
     }
@@ -379,29 +445,67 @@ fun QuietVinylApp(
     }
 
     // 2. 螢幕常亮控制
-    LaunchedEffect(trackState.isPlaying) {
+    LaunchedEffect(effectiveIsPlaying) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
-        if (trackState.isPlaying) {
+        if (effectiveIsPlaying) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
-    // 3. 即時進度條推算 + 拖動狀態（含跳轉防閃回與唱臂防抖鎖定）
+    // 3. 即時進度條與歌詞時間軸推算（120ms 精準對拍＋搓碟／拖臂連動）
     var progressRatio by remember { mutableFloatStateOf(0f) }
+    var currentPositionMs by remember { mutableLongStateOf(0L) }
     var isDraggingSeek by remember { mutableStateOf(false) }
+    var canvasScrubMode by remember { mutableStateOf<String?>(null) } // null | "disc" | "tonearm"
     var dragProgressRatio by remember { mutableFloatStateOf(0f) }
     var pendingSeekTargetMs by remember { mutableStateOf<Long?>(null) }
     var pendingSeekStartElapsed by remember { mutableLongStateOf(0L) }
     var wasPlayingBeforeSeek by remember { mutableStateOf(false) }
 
-    LaunchedEffect(trackState.trackKey) {
-        pendingSeekTargetMs = null
-        wasPlayingBeforeSeek = false
+    var lyricsData by remember { mutableStateOf<LyricsData?>(null) }
+
+    LaunchedEffect(canSeek) {
+        if (!canSeek && (isDraggingSeek || canvasScrubMode != null)) {
+            isDraggingSeek = false
+            canvasScrubMode = null
+        }
     }
 
-    LaunchedEffect(trackState, pendingSeekTargetMs, pendingSeekStartElapsed) {
+    LaunchedEffect(trackState.trackKey) {
+        pendingSeekTargetMs = null
+        pendingPlayState = null
+        wasPlayingBeforeSeek = false
+        if (trackState.title == WAITING_TITLE) {
+            lyricsData = null
+        } else {
+            lyricsData = LyricsRepository.getCached(trackState.trackKey)
+        }
+    }
+
+    LaunchedEffect(trackState.trackKey, trackState.durationMs) {
+        if (trackState.title == WAITING_TITLE) return@LaunchedEffect
+        val targetKey = trackState.trackKey
+        val cached = LyricsRepository.getCached(targetKey)
+        if (cached != null) {
+            lyricsData = cached
+            return@LaunchedEffect
+        }
+        val fetched = withContext(Dispatchers.IO) {
+            LyricsRepository.fetch(
+                trackKey = targetKey,
+                title = trackState.title,
+                artist = trackState.artist,
+                durationMs = trackState.durationMs
+            )
+        }
+        if (trackState.trackKey == targetKey) {
+            lyricsData = fetched
+        }
+    }
+
+    LaunchedEffect(trackState, pendingSeekTargetMs, pendingSeekStartElapsed, effectiveIsPlaying) {
         while (true) {
             if (!isDraggingSeek) {
                 val duration = trackState.durationMs.coerceAtLeast(1L)
@@ -415,7 +519,7 @@ fun QuietVinylApp(
                 val pendingTarget = pendingSeekTargetMs
                 if (pendingTarget != null) {
                     val elapsedSinceSeek = (now - pendingSeekStartElapsed).coerceAtLeast(0L)
-                    val optimisticPos = if (trackState.isPlaying || wasPlayingBeforeSeek) {
+                    val optimisticPos = if (effectiveIsPlaying || wasPlayingBeforeSeek) {
                         pendingTarget + elapsedSinceSeek
                     } else {
                         pendingTarget
@@ -423,16 +527,22 @@ fun QuietVinylApp(
                     val synced = abs(reportedPos - optimisticPos) <= 2500L
                     if (synced || elapsedSinceSeek >= 2000L) {
                         pendingSeekTargetMs = null
-                        progressRatio = (reportedPos.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                        val clamped = reportedPos.coerceIn(0L, duration)
+                        currentPositionMs = clamped
+                        progressRatio = (clamped.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
                     } else {
-                        progressRatio = (optimisticPos.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                        val clamped = optimisticPos.coerceIn(0L, duration)
+                        currentPositionMs = clamped
+                        progressRatio = (clamped.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
                     }
                 } else {
-                    progressRatio = (reportedPos.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                    val clamped = reportedPos.coerceIn(0L, duration)
+                    currentPositionMs = clamped
+                    progressRatio = (clamped.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
                 }
             }
-            if (!trackState.isPlaying && pendingSeekTargetMs == null) break
-            delay(250L)
+            if (!effectiveIsPlaying && pendingSeekTargetMs == null) break
+            delay(120L)
         }
     }
 
@@ -489,20 +599,19 @@ fun QuietVinylApp(
         }
     }
 
-    // 5. 可自訂防燒屏機制：直接透過系統硬體亮度壓暗
+    // 5. 可自訂防燒屏機制
     val anyPanelOpen = showCustomPanel || showAppearancePanel
     var lastTouchTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isIdle by remember { mutableStateOf(false) }
 
-    LaunchedEffect(lastTouchTime, trackState.isPlaying, isDraggingSeek, anyPanelOpen, burnInConfig.enabled) {
+    LaunchedEffect(lastTouchTime, effectiveIsPlaying, isDraggingSeek, anyPanelOpen, burnInConfig.enabled) {
         isIdle = false
-        if (burnInConfig.enabled && trackState.isPlaying && !isDraggingSeek && !anyPanelOpen) {
+        if (burnInConfig.enabled && effectiveIsPlaying && !isDraggingSeek && !anyPanelOpen) {
             delay(12_000L)
             isIdle = true
         }
     }
 
-    // 螢幕亮度交還系統自動亮度，防燒屏改以純黑遮罩做相對比例壓暗
     LaunchedEffect(Unit) {
         val act = context as? Activity ?: return@LaunchedEffect
         val lp = act.window.attributes
@@ -530,16 +639,28 @@ fun QuietVinylApp(
         label = "bgIdleDim"
     )
 
-    // 6. 黑膠旋轉
+    // 6. 黑膠旋轉（搓唱片時暫停自動轉動，交給手指 1:1 控制）
     val rotation = remember { Animatable(0f) }
-    LaunchedEffect(trackState.isPlaying) {
-        while (trackState.isPlaying) {
+    LaunchedEffect(effectiveIsPlaying, canvasScrubMode) {
+        while (effectiveIsPlaying && canvasScrubMode != "disc") {
             rotation.animateTo(
                 targetValue = rotation.value + 360f,
                 animationSpec = tween(durationMillis = 26_000, easing = LinearEasing)
             )
             rotation.snapTo(rotation.value % 360f)
         }
+    }
+
+    val latestCommitSeek by rememberUpdatedState<(Float) -> Unit> { finalRatio ->
+        if (!canSeek || trackState.durationMs <= 1L) return@rememberUpdatedState
+        val clampedRatio = finalRatio.coerceIn(0f, 1f)
+        val targetMs = (clampedRatio * trackState.durationMs).toLong()
+        pendingSeekTargetMs = targetMs
+        pendingSeekStartElapsed = SystemClock.elapsedRealtime()
+        currentPositionMs = targetMs
+        progressRatio = clampedRatio
+        activeController?.transportControls?.seekTo(targetMs)
+        lastTouchTime = System.currentTimeMillis()
     }
 
     BoxWithConstraints(
@@ -560,7 +681,7 @@ fun QuietVinylApp(
         val maxSide = maxOf(maxWidth, maxHeight)
         val aspectRatio = maxSide / minSide.coerceAtLeast(1.dp)
 
-        // 三態螢幕辨識：近正方形小外螢幕 vs 橫屏（平板／橫放手機） vs 直屏（手機／直立平板）
+        // 三態螢幕辨識：近正方形小外螢幕 vs 橫屏 vs 直屏
         val isSquareScreen = aspectRatio < 1.22f && minSide < 520.dp
         val isLandscape = !isSquareScreen && maxWidth > maxHeight
         val isLargeTablet = minSide >= 550.dp
@@ -569,7 +690,6 @@ fun QuietVinylApp(
         val profileKey = LayoutProfileKey.resolve(isSquareScreen, isLandscape, isZoomedMode)
         val tuning = layoutTunings[profileKey] ?: LayoutTuning.defaultFor(profileKey)
 
-        // 原生高斯模糊控制膠囊柔影
         val capsuleShadowPaint = remember {
             AndroidPaint().apply {
                 isAntiAlias = true
@@ -622,6 +742,7 @@ fun QuietVinylApp(
                 }
             }
         }
+
         // --- A. 唱片尺寸與圓心 ---
         val baseDiscSize = if (isZoomedMode) {
             when {
@@ -666,6 +787,7 @@ fun QuietVinylApp(
                 else -> maxHeight * 0.36f
             }
         }
+
         val targetDimAlpha = when {
             isPreviewingBrightness -> (1f - burnInConfig.idleBrightness).coerceIn(0f, 0.90f)
             isIdle && burnInConfig.enabled -> (1f - burnInConfig.idleBrightness).coerceIn(0f, 0.90f)
@@ -693,7 +815,7 @@ fun QuietVinylApp(
             label = "discCenterY"
         )
 
-        // --- B. 對齊與左右邊距（左上／右上與夾角兩邊框等距） ---
+        // --- B. 對齊與左右邊距 ---
         val alignBias by animateFloatAsState(
             targetValue = when {
                 !isZoomedMode -> 0f
@@ -711,7 +833,6 @@ fun QuietVinylApp(
             else -> TextAlign.Center
         }
 
-        // 左上 / 右上模式專用夾角等距基準（同時套用於水平邊框與底部邊框）
         val cornerMargin = when {
             isSquareScreen -> 16.dp
             isLandscape -> 32.dp
@@ -760,7 +881,7 @@ fun QuietVinylApp(
         val contentStartPadding = rawStartPadding.coerceAtLeast(0.dp)
         val contentEndPadding = rawEndPadding.coerceAtLeast(0.dp)
 
-        // --- C. 按鍵、進度條、歌名位置與縮放 ---
+        // --- C. 按鍵、進度條、歌名與歌詞位置 ---
         val landscapeClassicSeekBase = (maxHeight * 0.50f - 13.dp).coerceAtLeast(76.dp)
         val isCornerAnchor = effectiveAnchor == ZoomAnchor.TOP_LEFT || effectiveAnchor == ZoomAnchor.TOP_RIGHT
 
@@ -805,6 +926,16 @@ fun QuietVinylApp(
             isSquareScreen -> maxWidth * 0.45f
             else -> maxWidth * 0.54f
         }
+        val baseLyricsBottom = when {
+            !isZoomedMode && isLandscape -> landscapeClassicSeekBase + 108.dp
+            !isZoomedMode && isSquareScreen -> maxHeight * 0.205f + 124.dp
+            !isZoomedMode -> baseSeekBarBottom + 56.dp
+            effectiveAnchor == ZoomAnchor.BOTTOM -> baseTitleBottom + 78.dp
+            isCornerAnchor -> baseTitleBottom + 72.dp
+            isLandscape -> landscapeClassicSeekBase + 108.dp
+            isSquareScreen -> 136.dp
+            else -> baseSeekBarBottom + 64.dp
+        }
 
         val rawControlsBottom by animateDpAsState(
             targetValue = (baseControlsBottom + tuning.controlsOffsetY.dp)
@@ -823,6 +954,17 @@ fun QuietVinylApp(
                 .coerceIn(4.dp, (maxHeight - 54.dp).coerceAtLeast(4.dp)),
             animationSpec = layoutDpSpring,
             label = "titleBottom"
+        )
+        val rawLyricsBottom by animateDpAsState(
+            targetValue = (baseLyricsBottom + tuning.lyricsOffsetY.dp)
+                .coerceIn(0.dp, (maxHeight - 80.dp).coerceAtLeast(0.dp)),
+            animationSpec = layoutDpSpring,
+            label = "lyricsBottom"
+        )
+        val animatedLyricsOffsetX by animateDpAsState(
+            targetValue = tuning.lyricsOffsetX.dp,
+            animationSpec = layoutDpSpring,
+            label = "lyricsOffsetX"
         )
         val rawSeekBarWidth by animateDpAsState(
             targetValue = (baseSeekBarWidth * tuning.seekWidthScale)
@@ -843,15 +985,39 @@ fun QuietVinylApp(
             animationSpec = layoutDpSpring,
             label = "titleWidth"
         )
+        val rawLyricsMaxWidth by animateDpAsState(
+            targetValue = when {
+                isLandscape -> maxWidth * 0.42f
+                isZoomedMode && !isSquareScreen -> maxWidth * 0.84f
+                isSquareScreen -> maxWidth * 0.78f
+                else -> maxWidth * 0.86f
+            },
+            animationSpec = layoutDpSpring,
+            label = "lyricsMaxW"
+        )
+
         val targetControlsBottom = rawControlsBottom.coerceAtLeast(0.dp)
         val targetSeekBarBottom = rawSeekBarBottom.coerceAtLeast(0.dp)
         val targetTitleBottom = rawTitleBottom.coerceAtLeast(0.dp)
+        val targetLyricsBottom = rawLyricsBottom.coerceAtLeast(0.dp)
         val targetSeekBarWidth = rawSeekBarWidth.coerceAtLeast(24.dp)
         val targetTitleMaxWidth = rawTitleMaxWidth.coerceAtLeast(48.dp)
+        val targetLyricsMaxWidth = rawLyricsMaxWidth.coerceAtLeast(120.dp)
+
         val animatedControlsScale by animateFloatAsState(
             targetValue = tuning.controlsScale,
             animationSpec = layoutFloatSpring,
             label = "ctrlScale"
+        )
+        val animatedLyricsScale by animateFloatAsState(
+            targetValue = tuning.lyricsScale,
+            animationSpec = layoutFloatSpring,
+            label = "lyricsScale"
+        )
+        val animatedLyricsAlpha by animateFloatAsState(
+            targetValue = tuning.lyricsAlpha,
+            animationSpec = layoutFloatSpring,
+            label = "lyricsAlpha"
         )
 
         val baseTitleSp = when {
@@ -995,11 +1161,14 @@ fun QuietVinylApp(
         )
 
         // ============================================================
-        // 圖層 1：全螢幕無裁切黑膠唱片層（統一分流長按唱臂 vs 長按唱片）
+        // 圖層 1：全螢幕無裁切黑膠唱片層（統一分流長按／雙擊／搓唱片／拖唱臂）
         // ============================================================
         val isSeekActive = isDraggingSeek || pendingSeekTargetMs != null
-        val isTonearmEngaged =
-            (trackState.isPlaying || (isSeekActive && wasPlayingBeforeSeek)) && !isSwitchingTrack
+        val isTonearmEngaged = (
+                canvasScrubMode == "tonearm" ||
+                        effectiveIsPlaying ||
+                        (isSeekActive && wasPlayingBeforeSeek)
+                ) && !isSwitchingTrack
 
         val latestDiscCenterX by rememberUpdatedState(baseCenterXPx)
         val latestDiscCenterY by rememberUpdatedState(baseCenterYPx)
@@ -1010,26 +1179,57 @@ fun QuietVinylApp(
         val latestTonearmScale by rememberUpdatedState(tuning.tonearmScale)
         val latestProgress by rememberUpdatedState(displayRatio)
         val latestTonearmEngaged by rememberUpdatedState(isTonearmEngaged)
+        val latestCanSeek by rememberUpdatedState(canSeek)
+        val latestDurationMs by rememberUpdatedState(trackState.durationMs)
+        val latestIsSwitching by rememberUpdatedState(isSwitchingTrack)
+        val latestAnyPanelOpen by rememberUpdatedState(anyPanelOpen)
+        val latestGestureConfig by rememberUpdatedState(gestureConfig)
+        val latestEffectivePlaying by rememberUpdatedState(effectiveIsPlaying)
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
-                    detectTapGestures(
-                        onLongPress = { offset ->
-                            val hitTonearm = latestTonearmEnabled && isPointOnTonearm(
-                                touch = offset,
-                                discCenterX = latestDiscCenterX,
-                                discCenterY = latestDiscCenterY,
-                                discSizePx = latestDiscSizePx,
-                                anchorAngleDeg = latestTonearmAngle,
-                                tonearmScale = latestTonearmScale,
-                                progress = latestProgress,
-                                isEngaged = latestTonearmEngaged,
-                                hitRadiusPx = 30.dp.toPx()
-                            )
+                    val slopPx = 12.dp.toPx()
+                    val armHitPx = 34.dp.toPx()
+                    val minScrubRadiusPx = 16.dp.toPx()
+                    val doubleTapDistPx = 48.dp.toPx()
 
-                            if (hitTonearm) {
+                    var lastTapUpElapsed = 0L
+                    var lastTapPos = Offset.Zero
+                    var lastScrubEndElapsed = 0L
+
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        lastTouchTime = System.currentTimeMillis()
+
+                        val startPos = down.position
+                        val cx0 = latestDiscCenterX
+                        val cy0 = latestDiscCenterY
+                        val size0 = latestDiscSizePx
+
+                        val downHitArm = latestTonearmEnabled && isPointOnTonearm(
+                            touch = startPos,
+                            discCenterX = cx0,
+                            discCenterY = cy0,
+                            discSizePx = size0,
+                            anchorAngleDeg = latestTonearmAngle,
+                            tonearmScale = latestTonearmScale,
+                            progress = latestProgress,
+                            isEngaged = latestTonearmEngaged,
+                            hitRadiusPx = armHitPx
+                        )
+                        val downHitDisc = hypot(startPos.x - cx0, startPos.y - cy0) <= latestDiscHitRadius
+
+                        var longPressFired = false
+                        var dragMode: String? = null
+                        var lastScrubAngle = 0f
+
+                        val longPressJob = scope.launch {
+                            delay(380L)
+                            if (dragMode != null) return@launch
+                            longPressFired = true
+                            if (downHitArm) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 showCustomPanel = false
                                 showAppearancePanel = !showAppearancePanel
@@ -1037,16 +1237,139 @@ fun QuietVinylApp(
                                     previewJob?.cancel()
                                     isPreviewingBrightness = false
                                 }
-                            } else {
-                                val dx = offset.x - latestDiscCenterX
-                                val dy = offset.y - latestDiscCenterY
-                                if (dx * dx + dy * dy <= latestDiscHitRadius * latestDiscHitRadius) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    isZoomedMode = !isZoomedMode
-                                }
+                            } else if (downHitDisc) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                isZoomedMode = !isZoomedMode
                             }
                         }
-                    )
+
+                        var committed = false
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+
+                                if (!change.pressed) {
+                                    longPressJob.cancel()
+                                    if (dragMode != null) {
+                                        val finalRatio = dragProgressRatio
+                                        dragMode = null
+                                        canvasScrubMode = null
+                                        isDraggingSeek = false
+                                        committed = true
+                                        lastScrubEndElapsed = SystemClock.elapsedRealtime()
+                                        latestCommitSeek(finalRatio)
+                                    } else if (!longPressFired && downHitDisc && !downHitArm && !latestAnyPanelOpen) {
+                                        val now = SystemClock.elapsedRealtime()
+                                        val isDoubleTap = (now - lastTapUpElapsed <= 320L) &&
+                                                (now - lastScrubEndElapsed > 450L) &&
+                                                hypot(
+                                                    change.position.x - lastTapPos.x,
+                                                    change.position.y - lastTapPos.y
+                                                ) <= doubleTapDistPx
+                                        if (isDoubleTap) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            isZoomedMode = !isZoomedMode
+                                            lastTapUpElapsed = 0L
+                                        } else {
+                                            lastTapUpElapsed = now
+                                            lastTapPos = change.position
+                                        }
+                                    }
+                                    break
+                                }
+
+                                if (longPressFired) continue
+
+                                val cx = latestDiscCenterX
+                                val cy = latestDiscCenterY
+                                val dSize = latestDiscSizePx
+
+                                if (dragMode == null) {
+                                    val moveDist = hypot(
+                                        change.position.x - startPos.x,
+                                        change.position.y - startPos.y
+                                    )
+                                    if (moveDist <= slopPx) continue
+
+                                    longPressJob.cancel()
+
+                                    val canScrub = latestCanSeek &&
+                                            latestDurationMs > 1L &&
+                                            !latestIsSwitching &&
+                                            !latestAnyPanelOpen
+
+                                    if (!canScrub) continue
+
+                                    if (downHitArm && latestGestureConfig.tonearmScrubEnabled) {
+                                        dragMode = "tonearm"
+                                        canvasScrubMode = "tonearm"
+                                        wasPlayingBeforeSeek = latestEffectivePlaying
+                                        isDraggingSeek = true
+                                        val initRatio = computeTonearmProgressFromPoint(
+                                            touch = change.position,
+                                            discCenterX = cx,
+                                            discCenterY = cy,
+                                            discSizePx = dSize,
+                                            anchorAngleDeg = latestTonearmAngle
+                                        )
+                                        dragProgressRatio = initRatio ?: latestProgress
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        change.consume()
+                                    } else if (downHitDisc && latestGestureConfig.discScrubEnabled) {
+                                        dragMode = "disc"
+                                        canvasScrubMode = "disc"
+                                        wasPlayingBeforeSeek = latestEffectivePlaying
+                                        isDraggingSeek = true
+                                        dragProgressRatio = latestProgress
+                                        lastScrubAngle = atan2(change.position.y - cy, change.position.x - cx)
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        change.consume()
+                                    }
+                                } else {
+                                    change.consume()
+                                    lastTouchTime = System.currentTimeMillis()
+
+                                    if (dragMode == "tonearm") {
+                                        computeTonearmProgressFromPoint(
+                                            touch = change.position,
+                                            discCenterX = cx,
+                                            discCenterY = cy,
+                                            discSizePx = dSize,
+                                            anchorAngleDeg = latestTonearmAngle
+                                        )?.let { dragProgressRatio = it }
+                                    } else if (dragMode == "disc") {
+                                        val dist = hypot(change.position.x - cx, change.position.y - cy)
+                                        if (dist >= minScrubRadiusPx) {
+                                            val ang = atan2(change.position.y - cy, change.position.x - cx)
+                                            var dRad = ang - lastScrubAngle
+                                            if (dRad > PI.toFloat()) dRad -= (PI * 2.0).toFloat()
+                                            if (dRad < -PI.toFloat()) dRad += (PI * 2.0).toFloat()
+                                            lastScrubAngle = ang
+
+                                            val dDeg = dRad * (180f / PI.toFloat())
+                                            scope.launch {
+                                                rotation.snapTo((rotation.value + dDeg + 360f) % 360f)
+                                            }
+
+                                            val secPerRev = latestGestureConfig.discScrubSecPerRev.coerceIn(10, 60)
+                                            val deltaMs = (dRad / (PI * 2.0).toFloat()) * (secPerRev * 1000f)
+                                            dragProgressRatio = (
+                                                    dragProgressRatio +
+                                                            deltaMs / latestDurationMs.coerceAtLeast(1L).toFloat()
+                                                    ).coerceIn(0f, 1f)
+                                        }
+                                    }
+                                }
+                            }
+                        } finally {
+                            longPressJob.cancel()
+                            if (dragMode != null && !committed) {
+                                canvasScrubMode = null
+                                isDraggingSeek = false
+                            }
+                        }
+                    }
                 }
         ) {
             val outgoing = outgoingSnapshot
@@ -1059,7 +1382,9 @@ fun QuietVinylApp(
                         theme = theme,
                         alpha = 1f,
                         scale = outgoingScale.value,
-                        showSoftShadow = bgConfig.enabled && bgIdleDimFactor > 0.05f
+                        showSoftShadow = bgConfig.enabled && bgIdleDimFactor > 0.05f,
+                        discStyle = discStyle,
+                        durationMs = trackState.durationMs
                     )
                 }
             }
@@ -1073,7 +1398,9 @@ fun QuietVinylApp(
                         theme = theme,
                         alpha = 1f,
                         scale = incomingScale,
-                        showSoftShadow = bgConfig.enabled && bgIdleDimFactor > 0.05f
+                        showSoftShadow = bgConfig.enabled && bgIdleDimFactor > 0.05f,
+                        discStyle = discStyle,
+                        durationMs = trackState.durationMs
                     )
                 }
             }
@@ -1093,18 +1420,19 @@ fun QuietVinylApp(
                 isEngaged = isTonearmEngaged,
                 isEditing = showCustomPanel,
                 theme = theme,
-                alpha = 1f
+                alpha = 1f,
+                isDraggingArm = canvasScrubMode == "tonearm"
             )
         }
 
         // ============================================================
-        // 圖層 2：歌名與歌手（柔和擴散柔影，長按喚出排版工作台）
+        // 圖層 2：歌名與歌手（無裁切柔和羽化柔影，長按喚出排版工作台）
         // ============================================================
         val textShadow = if (bgConfig.enabled) {
             Shadow(
-                color = OledBlack.copy(alpha = 0.48f),
-                offset = Offset(0f, 3f),
-                blurRadius = 22f
+                color = OledBlack.copy(alpha = 0.44f),
+                offset = Offset(0f, 2f),
+                blurRadius = 14f
             )
         } else {
             null
@@ -1116,13 +1444,15 @@ fun QuietVinylApp(
                 .fillMaxWidth()
                 .offset(x = shiftX, y = shiftY)
                 .padding(start = contentStartPadding, end = contentEndPadding)
-                .padding(bottom = targetTitleBottom),
+                .padding(bottom = targetTitleBottom)
+                .graphicsLayer { clip = false },
             contentAlignment = BiasAlignment(horizontalBias = alignBias, verticalBias = 1f)
         ) {
             Box(
                 modifier = Modifier
                     .defaultMinSize(minWidth = 120.dp, minHeight = 48.dp)
                     .widthIn(max = targetTitleMaxWidth)
+                    .graphicsLayer { clip = false }
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onLongPress = {
@@ -1134,7 +1464,7 @@ fun QuietVinylApp(
                             }
                         )
                     }
-                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                    .padding(vertical = 6.dp, horizontal = 6.dp),
                 contentAlignment = BiasAlignment(horizontalBias = alignBias, verticalBias = 1f)
             ) {
                 AnimatedContent(
@@ -1145,12 +1475,15 @@ fun QuietVinylApp(
                     },
                     label = "TextTransition"
                 ) { visual ->
-                    Column(horizontalAlignment = BiasAlignment.Horizontal(alignBias)) {
+                    Column(
+                        horizontalAlignment = BiasAlignment.Horizontal(alignBias),
+                        modifier = Modifier.graphicsLayer { clip = false }
+                    ) {
                         Text(
                             text = visual.title,
                             color = theme.soft.copy(alpha = 0.96f),
                             fontSize = titleFontSizeSp.sp,
-                            lineHeight = (titleFontSizeSp * 1.2f).sp,
+                            lineHeight = (titleFontSizeSp * 1.24f).sp,
                             fontWeight = if (isZoomedMode || isLandscape) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = if (isZoomedMode || isLandscape) 2 else 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1173,7 +1506,51 @@ fun QuietVinylApp(
         }
 
         // ============================================================
-        // 圖層 3：可拖動進度條
+        // 圖層 2.5：四層非對稱滾動同步歌詞（中大中小、獨立間距與粗細）
+        // ============================================================
+        val activeLyrics = lyricsData ?: if (showCustomPanel) LyricsRepository.PREVIEW_LYRICS else null
+        val displayPositionMs = if (isDraggingSeek) {
+            (dragProgressRatio * trackState.durationMs).toLong()
+        } else {
+            currentPositionMs
+        }
+        val activeLyricIndex = remember(activeLyrics, displayPositionMs, trackState.durationMs, showCustomPanel) {
+            when {
+                activeLyrics == null -> -1
+                activeLyrics.isPreview -> 1
+                else -> LyricsRepository.findActiveLineIndex(activeLyrics, displayPositionMs, trackState.durationMs)
+            }
+        }
+
+        if (tuning.lyricsEnabled && activeLyrics != null && !isSwitchingTrack) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .offset(x = shiftX + animatedLyricsOffsetX, y = shiftY)
+                    .padding(start = contentStartPadding, end = contentEndPadding)
+                    .padding(bottom = targetLyricsBottom)
+                    .graphicsLayer { clip = false },
+                contentAlignment = BiasAlignment(horizontalBias = alignBias, verticalBias = 1f)
+            ) {
+                SyncedLyricsOverlay(
+                    lyrics = activeLyrics,
+                    activeIndex = activeLyricIndex,
+                    scale = animatedLyricsScale,
+                    baseAlpha = animatedLyricsAlpha,
+                    lineGapDp = tuning.lyricsLineGap,
+                    fontWeightValue = tuning.lyricsWeight,
+                    alignBias = alignBias,
+                    textAlign = textAlign,
+                    theme = theme,
+                    textShadow = textShadow,
+                    modifier = Modifier.widthIn(max = targetLyricsMaxWidth)
+                )
+            }
+        }
+
+        // ============================================================
+        // 圖層 3：進度條（不支援跳轉時自動鎖定為純顯示，不顯圓點）
         // ============================================================
         Box(
             modifier = Modifier
@@ -1196,156 +1573,165 @@ fun QuietVinylApp(
                 progress = displayRatio,
                 isDragging = isDraggingSeek,
                 enabled = !isIdle && trackState.durationMs > 1L,
+                readOnly = !canSeek,
                 theme = theme,
                 modifier = Modifier.width(targetSeekBarWidth),
                 onDragStart = { ratio ->
-                    wasPlayingBeforeSeek = trackState.isPlaying || wasPlayingBeforeSeek
+                    if (!canSeek) return@SeekableProgressBar
+                    wasPlayingBeforeSeek = effectiveIsPlaying || wasPlayingBeforeSeek
                     isDraggingSeek = true
                     dragProgressRatio = ratio
                     lastTouchTime = System.currentTimeMillis()
                 },
                 onDrag = { ratio ->
+                    if (!canSeek) return@SeekableProgressBar
                     dragProgressRatio = ratio
                     lastTouchTime = System.currentTimeMillis()
                 },
                 onDragEnd = { finalRatio ->
+                    if (!canSeek) return@SeekableProgressBar
                     if (!isDraggingSeek) {
-                        wasPlayingBeforeSeek = trackState.isPlaying
+                        wasPlayingBeforeSeek = effectiveIsPlaying
                     }
                     isDraggingSeek = false
-                    val targetMs = (finalRatio * trackState.durationMs).toLong()
-                    pendingSeekTargetMs = targetMs
-                    pendingSeekStartElapsed = SystemClock.elapsedRealtime()
-                    progressRatio = finalRatio
-                    activeController?.transportControls?.seekTo(targetMs)
-                    lastTouchTime = System.currentTimeMillis()
+                    latestCommitSeek(finalRatio)
                 }
             )
         }
 
         // ============================================================
-        // 圖層 4：Material 3 純色控制膠囊（防縮放裁切＋原生高斯柔影）
+        // 圖層 4：Material 3 純色控制膠囊（依播放器權限動態顯示可用按鍵）
         // ============================================================
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .offset(x = shiftX, y = shiftY)
-                .padding(start = contentStartPadding, end = contentEndPadding)
-                .padding(bottom = targetControlsBottom),
-            contentAlignment = BiasAlignment(horizontalBias = alignBias, verticalBias = 0f)
-        ) {
+        if (showControlsCapsule) {
             Box(
                 modifier = Modifier
-                    .graphicsLayer {
-                        scaleX = animatedControlsScale
-                        scaleY = animatedControlsScale
-                        transformOrigin = TransformOrigin(
-                            pivotFractionX = (alignBias + 1f) / 2f,
-                            pivotFractionY = 0.5f
-                        )
-                    }
-                    .layout { measurable, constraints ->
-                        val bleedPx = 24.dp.roundToPx()
-                        val placeable = measurable.measure(
-                            constraints.copy(
-                                minWidth = 0,
-                                minHeight = 0,
-                                maxWidth = Constraints.Infinity,
-                                maxHeight = Constraints.Infinity
-                            )
-                        )
-                        val coreW = (placeable.width - bleedPx * 2).coerceAtLeast(0)
-                        val coreH = (placeable.height - bleedPx * 2).coerceAtLeast(0)
-                        layout(coreW, coreH) {
-                            placeable.place(-bleedPx, -bleedPx)
-                        }
-                    }
-                    .graphicsLayer {
-                        alpha = controlsAlpha
-                        compositingStrategy = if (controlsAlpha < 0.999f) {
-                            CompositingStrategy.Offscreen
-                        } else {
-                            CompositingStrategy.Auto
-                        }
-                    }
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .offset(x = shiftX, y = shiftY)
+                    .padding(start = contentStartPadding, end = contentEndPadding)
+                    .padding(bottom = targetControlsBottom),
+                contentAlignment = BiasAlignment(horizontalBias = alignBias, verticalBias = 0f)
             ) {
-                if (bgConfig.enabled) {
-                    Canvas(modifier = Modifier.matchParentSize()) {
-                        capsuleShadowPaint.color = OledBlack.copy(alpha = 0.42f).toArgb()
-                        capsuleShadowPaint.maskFilter = capsuleShadowFilter
-                        val r = size.height / 2f
-                        val dy = 4.dp.toPx()
-                        drawIntoCanvas { canvas ->
-                            canvas.nativeCanvas.drawRoundRect(
-                                0f,
-                                dy,
-                                size.width,
-                                size.height + dy,
-                                r,
-                                r,
-                                capsuleShadowPaint
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = animatedControlsScale
+                            scaleY = animatedControlsScale
+                            transformOrigin = TransformOrigin(
+                                pivotFractionX = (alignBias + 1f) / 2f,
+                                pivotFractionY = 0.5f
                             )
                         }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(theme.surface)
-                        .padding(
-                            horizontal = if (compactControls) 8.dp else 10.dp,
-                            vertical = if (compactControls) 5.dp else 6.dp
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (compactControls) 7.dp else 10.dp)
+                        .layout { measurable, constraints ->
+                            val bleedPx = 24.dp.roundToPx()
+                            val placeable = measurable.measure(
+                                constraints.copy(
+                                    minWidth = 0,
+                                    minHeight = 0,
+                                    maxWidth = Constraints.Infinity,
+                                    maxHeight = Constraints.Infinity
+                                )
+                            )
+                            val coreW = (placeable.width - bleedPx * 2).coerceAtLeast(0)
+                            val coreH = (placeable.height - bleedPx * 2).coerceAtLeast(0)
+                            layout(coreW, coreH) {
+                                placeable.place(-bleedPx, -bleedPx)
+                            }
+                        }
+                        .graphicsLayer {
+                            alpha = controlsAlpha
+                            compositingStrategy = if (controlsAlpha < 0.999f) {
+                                CompositingStrategy.Offscreen
+                            } else {
+                                CompositingStrategy.Auto
+                            }
+                        }
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    SpringySkipButton(
-                        enabled = !isIdle,
-                        compact = compactControls,
-                        theme = theme,
-                        onClick = {
-                            slideDirection = -1
-                            activeController?.transportControls?.skipToPrevious()
+                    if (bgConfig.enabled) {
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            capsuleShadowPaint.color = OledBlack.copy(alpha = 0.42f).toArgb()
+                            capsuleShadowPaint.maskFilter = capsuleShadowFilter
+                            val r = size.height / 2f
+                            val dy = 4.dp.toPx()
+                            drawIntoCanvas { canvas ->
+                                canvas.nativeCanvas.drawRoundRect(
+                                    0f,
+                                    dy,
+                                    size.width,
+                                    size.height + dy,
+                                    r,
+                                    r,
+                                    capsuleShadowPaint
+                                )
+                            }
                         }
-                    ) {
-                        PrevIcon(theme.accent)
                     }
 
-                    ExpressivePlayPauseButton(
-                        isPlaying = trackState.isPlaying,
-                        enabled = !isIdle,
-                        compact = compactControls,
-                        theme = theme,
-                        onClick = {
-                            pendingSeekTargetMs = null
-                            wasPlayingBeforeSeek = !trackState.isPlaying
-                            togglePlayback(activeController, trackState.isPlaying)
-                        }
-                    )
-
-                    SpringySkipButton(
-                        enabled = !isIdle,
-                        compact = compactControls,
-                        theme = theme,
-                        onClick = {
-                            slideDirection = 1
-                            activeController?.transportControls?.skipToNext()
-                        }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(theme.surface)
+                            .padding(
+                                horizontal = if (compactControls) 8.dp else 10.dp,
+                                vertical = if (compactControls) 5.dp else 6.dp
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (compactControls) 7.dp else 10.dp)
                     ) {
-                        NextIcon(theme.accent)
+                        if (canSkipPrev) {
+                            SpringySkipButton(
+                                enabled = !isIdle,
+                                compact = compactControls,
+                                theme = theme,
+                                onClick = {
+                                    pendingPlayState = null
+                                    slideDirection = -1
+                                    activeController?.transportControls?.skipToPrevious()
+                                }
+                            ) {
+                                PrevIcon(theme.accent)
+                            }
+                        }
+
+                        if (canPlayPause) {
+                            ExpressivePlayPauseButton(
+                                isPlaying = effectiveIsPlaying,
+                                enabled = !isIdle,
+                                compact = compactControls,
+                                theme = theme,
+                                onClick = {
+                                    val nextPlaying = !effectiveIsPlaying
+                                    pendingSeekTargetMs = null
+                                    pendingPlayState = nextPlaying
+                                    pendingPlayUntilElapsed = SystemClock.elapsedRealtime() + 2000L
+                                    wasPlayingBeforeSeek = nextPlaying
+                                    togglePlayback(activeController, effectiveIsPlaying)
+                                }
+                            )
+                        }
+
+                        if (canSkipNext) {
+                            SpringySkipButton(
+                                enabled = !isIdle,
+                                compact = compactControls,
+                                theme = theme,
+                                onClick = {
+                                    pendingPlayState = null
+                                    slideDirection = 1
+                                    activeController?.transportControls?.skipToNext()
+                                }
+                            ) {
+                                NextIcon(theme.accent)
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // ============================================================
-        // 圖層 5：Material 3 Expressive 排版工作台（長按歌名）
-        // ============================================================
-        // 防燒屏相對亮度遮罩（永遠為當下系統亮度的設定百分比）
+        // 防燒屏相對亮度遮罩
         if (animatedDimAlpha > 0.005f) {
             Box(
                 modifier = Modifier
@@ -1353,6 +1739,10 @@ fun QuietVinylApp(
                     .background(Color.Black.copy(alpha = animatedDimAlpha))
             )
         }
+
+        // ============================================================
+        // 圖層 5：Material 3 Expressive 排版工作台（長按歌名）
+        // ============================================================
         AnimatedVisibility(
             visible = showCustomPanel,
             enter = fadeIn(tween(180)),
@@ -1378,10 +1768,28 @@ fun QuietVinylApp(
                     LayoutStorage.save(prefs, profileKey, newTuning)
                 },
                 onResetCategory = { category ->
-                    val updated = LayoutStorage.resetCategory(prefs, profileKey, tuning, category)
+                    val updated = LayoutStorage.resetCategory(
+                        prefs = prefs,
+                        key = profileKey,
+                        current = tuning,
+                        category = category,
+                        seekOnly = !showControlsCapsule
+                    )
                     layoutTunings = layoutTunings + (profileKey to updated)
                 },
-                onClose = { showCustomPanel = false }
+                onClose = { showCustomPanel = false },
+                discStyle = discStyle,
+                onUpdateDiscStyle = { newStyle ->
+                    discStyle = newStyle
+                    DiscStyleStorage.save(prefs, newStyle)
+                },
+                gestureConfig = gestureConfig,
+                onUpdateGesture = { newGesture ->
+                    gestureConfig = newGesture
+                    GestureStorage.save(prefs, newGesture)
+                },
+                controlsHidden = !showControlsCapsule,
+                seekAllowed = canSeek
             )
         }
 
@@ -1442,6 +1850,11 @@ fun QuietVinylApp(
                     previewJob?.cancel()
                     isPreviewingBrightness = false
                     showAppearancePanel = false
+                },
+                pureViewEnabled = pureViewEnabled,
+                onTogglePureView = { enabled ->
+                    pureViewEnabled = enabled
+                    PureViewStorage.save(prefs, enabled)
                 }
             )
         }
@@ -1480,6 +1893,14 @@ private fun extractTrackState(
         else -> false
     }
 
+    val rawActions = state?.actions ?: 0L
+    val preservedActions = when {
+        rawActions > 0L -> rawActions
+        previous != null && previous.sourcePackage == controller.packageName && previous.supportedActions > 0L ->
+            previous.supportedActions
+        else -> -1L
+    }
+
     if (meta == null && previous != null &&
         previous.sourcePackage == controller.packageName &&
         previous.title != WAITING_TITLE
@@ -1487,7 +1908,8 @@ private fun extractTrackState(
         return previous.copy(
             isPlaying = playing,
             positionMs = state?.position ?: previous.positionMs,
-            lastUpdateElapsed = state?.lastPositionUpdateTime ?: SystemClock.elapsedRealtime()
+            lastUpdateElapsed = state?.lastPositionUpdateTime ?: SystemClock.elapsedRealtime(),
+            supportedActions = preservedActions
         )
     }
 
@@ -1511,6 +1933,7 @@ private fun extractTrackState(
         ?: if (previous?.trackKey == trackKey) previous.artUri else null
 
     val duration = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0 } ?: 1L
+    val finalActions = if (title == WAITING_TITLE) -1L else preservedActions
 
     return TrackUiState(
         title = title,
@@ -1521,6 +1944,7 @@ private fun extractTrackState(
         isPlaying = playing,
         positionMs = state?.position ?: 0L,
         durationMs = duration,
-        lastUpdateElapsed = state?.lastPositionUpdateTime ?: SystemClock.elapsedRealtime()
+        lastUpdateElapsed = state?.lastPositionUpdateTime ?: SystemClock.elapsedRealtime(),
+        supportedActions = finalActions
     )
 }

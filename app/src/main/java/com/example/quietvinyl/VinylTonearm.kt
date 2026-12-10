@@ -15,11 +15,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * 計算觸控點是否落在唱臂（軸心到唱頭的線段範圍內），供主畫布統一分流手勢，不再攔截唱片長按
+ * 計算觸控點是否落在唱臂（軸心到唱頭針尖的線段範圍內），供主畫布統一分流長按與拖曳手勢
  */
 fun isPointOnTonearm(
     touch: Offset,
@@ -30,22 +32,32 @@ fun isPointOnTonearm(
     tonearmScale: Float,
     progress: Float,
     isEngaged: Boolean,
-    hitRadiusPx: Float
+    hitRadiusPx: Float,
+    actualSwingOverride: Float? = null
 ): Boolean {
     val radius = (discSizePx / 2f).coerceAtLeast(1f)
+    val s = tonearmScale.coerceIn(0.5f, 1.6f)
     val anchorRad = anchorAngleDeg * (PI.toFloat() / 180f)
     val orbitRadius = radius * 1.02f
     val pivotX = discCenterX + orbitRadius * cos(anchorRad)
     val pivotY = discCenterY + orbitRadius * sin(anchorRad)
 
-    val swingOffset = if (isEngaged) (60f - 30f * progress.coerceIn(0f, 1f)) else 106f
-    val armRad = (anchorAngleDeg + 180f + swingOffset) * (PI.toFloat() / 180f)
-    val armLength = radius * 0.62f * tonearmScale.coerceIn(0.7f, 1.4f)
+    val swingOffset = actualSwingOverride
+        ?: if (isEngaged) (60f - 30f * progress.coerceIn(0f, 1f)) else 106f
+    val armAngleDeg = anchorAngleDeg + 180f + swingOffset
+    val armRad = armAngleDeg * (PI.toFloat() / 180f)
+    val armLength = radius * 0.62f * s
     val tipX = pivotX + armLength * cos(armRad)
     val tipY = pivotY + armLength * sin(armRad)
 
-    val dx = tipX - pivotX
-    val dy = tipY - pivotY
+    // 延伸涵蓋唱頭針尖，讓手指抓住唱頭也能流暢拖曳
+    val headRad = (armAngleDeg - 22f) * (PI.toFloat() / 180f)
+    val headLen = (radius * 0.11f * s).coerceIn(10f, 70f)
+    val endX = tipX + headLen * 0.65f * cos(headRad)
+    val endY = tipY + headLen * 0.65f * sin(headRad)
+
+    val dx = endX - pivotX
+    val dy = endY - pivotY
     val lenSq = dx * dx + dy * dy
     val t = if (lenSq > 0f) {
         (((touch.x - pivotX) * dx + (touch.y - pivotY) * dy) / lenSq).coerceIn(0f, 1f)
@@ -59,7 +71,31 @@ fun isPointOnTonearm(
 }
 
 /**
- * 360° 軌道消光深色唱臂（純視覺層，絕不攔截底下唱片的長按事件）
+ * 依手指座標與唱臂軸心的夾角，反算對應的曲目進度百分比 (0f..1f)
+ */
+fun computeTonearmProgressFromPoint(
+    touch: Offset,
+    discCenterX: Float,
+    discCenterY: Float,
+    discSizePx: Int,
+    anchorAngleDeg: Float
+): Float? {
+    val radius = (discSizePx / 2f).coerceAtLeast(1f)
+    val anchorRad = anchorAngleDeg * (PI.toFloat() / 180f)
+    val orbitRadius = radius * 1.02f
+    val pivotX = discCenterX + orbitRadius * cos(anchorRad)
+    val pivotY = discCenterY + orbitRadius * sin(anchorRad)
+
+    if (hypot(touch.x - pivotX, touch.y - pivotY) < 14f) return null
+
+    val pointerDeg = atan2(touch.y - pivotY, touch.x - pivotX) * (180f / PI.toFloat())
+    var diff = ((pointerDeg - (anchorAngleDeg + 180f)) % 360f + 360f) % 360f
+    if (diff > 270f) diff -= 360f
+    return ((60f - diff) / 30f).coerceIn(0f, 1f)
+}
+
+/**
+ * 360° 軌道消光深色唱臂（純視覺層，絕不攔截底下畫布手勢）
  */
 @Composable
 fun VinylTonearmOverlay(
@@ -72,7 +108,8 @@ fun VinylTonearmOverlay(
     isEngaged: Boolean,
     isEditing: Boolean,
     theme: VinylThemeColors,
-    alpha: Float
+    alpha: Float,
+    isDraggingArm: Boolean = false
 ) {
     val animatedAnchorDeg by animateFloatAsState(
         targetValue = anchorAngleDeg,
@@ -84,7 +121,7 @@ fun VinylTonearmOverlay(
     )
 
     val animatedScale by animateFloatAsState(
-        targetValue = tonearmScale.coerceIn(0.7f, 1.4f),
+        targetValue = tonearmScale.coerceIn(0.5f, 1.6f),
         animationSpec = spring(
             dampingRatio = if (isEditing) Spring.DampingRatioNoBouncy else Spring.DampingRatioMediumBouncy,
             stiffness = if (isEditing) Spring.StiffnessHigh else Spring.StiffnessLow
@@ -98,8 +135,8 @@ fun VinylTonearmOverlay(
     val animatedSwingOffset by animateFloatAsState(
         targetValue = targetSwingOffset,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessLow
+            dampingRatio = if (isDraggingArm) 0.94f else Spring.DampingRatioLowBouncy,
+            stiffness = if (isDraggingArm) 380f else Spring.StiffnessLow
         ),
         label = "tonearmSwing"
     )
@@ -117,7 +154,6 @@ fun VinylTonearmOverlay(
     val tipX = pivotX + armLength * cos(armRad)
     val tipY = pivotY + armLength * sin(armRad)
 
-    // 消光深槍灰／霧黑金屬調色（保留微弱主題色澤但不刺眼）
     val matteBase = lerp(Color(0xFF14161A), theme.surface, 0.40f)
     val matteShaft = lerp(Color(0xFF2B3038), theme.accent, 0.16f)
     val matteCounterweight = lerp(Color(0xFF1D2128), theme.discLight, 0.35f)
@@ -174,7 +210,7 @@ fun VinylTonearmOverlay(
             cap = StrokeCap.Round
         )
 
-        // 4. 軸心底座（深霧黑底＋極低亮度細環）
+        // 4. 軸心底座
         val baseRadius = (radius * 0.085f * animatedScale).coerceIn(7.dp.toPx(), 18.dp.toPx())
         drawCircle(
             color = matteBase.copy(alpha = 0.96f * a),
@@ -193,7 +229,7 @@ fun VinylTonearmOverlay(
             center = pivot
         )
 
-        // 5. 深金屬唱頭＋極低調唱針點
+        // 5. 深金屬唱頭＋唱針點
         drawLine(
             color = matteHeadshell.copy(alpha = 0.95f * a),
             start = headStart,
