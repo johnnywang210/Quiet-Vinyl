@@ -28,19 +28,10 @@
             android:scaleType="fitCenter"
             android:contentDescription="Square Turntable Platter" />
 
-        <ProgressBar
-            android:id="@+id/tt_sq_sheen_spinner"
+        <FrameLayout
+            android:id="@+id/tt_sq_sheen_host"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:maxWidth="600dp"
-            android:maxHeight="600dp"
-            android:indeterminate="true"
-            android:indeterminateOnly="true"
-            android:indeterminateDuration="9000"
-            android:interpolator="@android:anim/linear_interpolator"
-            android:indeterminateDrawable="@drawable/widget_vinyl_sheen"
             android:visibility="gone" />
 
         <ImageView
@@ -106,23 +97,14 @@
                 android:scaleType="fitXY"
                 android:contentDescription="Turntable Platter" />
 
-            <ProgressBar
-                android:id="@+id/tt_sheen_spinner"
+            <FrameLayout
+                android:id="@+id/tt_sheen_host"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:layout_alignStart="@id/tt_disc_image"
                 android:layout_alignEnd="@id/tt_disc_image"
                 android:layout_alignTop="@id/tt_disc_image"
                 android:layout_alignBottom="@id/tt_disc_image"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:maxWidth="600dp"
-                android:maxHeight="600dp"
-                android:indeterminate="true"
-                android:indeterminateOnly="true"
-                android:indeterminateDuration="9000"
-                android:interpolator="@android:anim/linear_interpolator"
-                android:indeterminateDrawable="@drawable/widget_turntable_sheen"
                 android:visibility="gone" />
 
             <ImageView
@@ -363,23 +345,14 @@
                 android:scaleType="fitXY"
                 android:contentDescription="Portrait Turntable Platter" />
 
-            <ProgressBar
-                android:id="@+id/tt_port_sheen_spinner"
+            <FrameLayout
+                android:id="@+id/tt_port_sheen_host"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:layout_alignStart="@id/tt_port_disc_image"
                 android:layout_alignEnd="@id/tt_port_disc_image"
                 android:layout_alignTop="@id/tt_port_disc_image"
                 android:layout_alignBottom="@id/tt_port_disc_image"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:maxWidth="600dp"
-                android:maxHeight="600dp"
-                android:indeterminate="true"
-                android:indeterminateOnly="true"
-                android:indeterminateDuration="9000"
-                android:interpolator="@android:anim/linear_interpolator"
-                android:indeterminateDrawable="@drawable/widget_vinyl_sheen"
                 android:visibility="gone" />
 
             <ImageView

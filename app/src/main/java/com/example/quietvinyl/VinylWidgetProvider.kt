@@ -283,11 +283,22 @@ class VinylWidgetProvider : AppWidgetProvider() {
             return readPlaybackState(context).albumArt ?: lastValidArt
         }
 
+        fun resolvePreviewAccentColor(
+            context: Context,
+            config: WidgetConfig,
+            albumArt: Bitmap?
+        ): Int {
+            val appThemeId = readSelectedAppThemeId(context)
+            return resolvePalette(config, appThemeId, albumArt).accent
+        }
+
         fun renderPreviewBitmap(
             context: Context,
             config: WidgetConfig,
             isPlaying: Boolean,
-            albumArt: Bitmap?
+            albumArt: Bitmap?,
+            includeSheen: Boolean = true,
+            staticSheenAngleDeg: Float = 0f
         ): Bitmap {
             val size = 480
             val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -295,7 +306,7 @@ class VinylWidgetProvider : AppWidgetProvider() {
             val appThemeId = readSelectedAppThemeId(context)
             val palette = resolvePalette(config, appThemeId, albumArt)
             val showDisc = isPlaying || !config.hideDiscWhenPaused
-            val useRotatingSheen = isPlaying && config.showSheen
+            val drawStaticSheen = includeSheen && !(isPlaying && config.showSheen)
             if (showDisc) {
                 drawDiscOnCanvas(
                     canvas = canvas,
@@ -303,7 +314,8 @@ class VinylWidgetProvider : AppWidgetProvider() {
                     albumArt = albumArt,
                     palette = palette,
                     monochromeArt = config.colorMode == WidgetColorMode.FULL_BW,
-                    includeStaticSheen = !useRotatingSheen
+                    includeStaticSheen = drawStaticSheen,
+                    staticSheenAngleDeg = staticSheenAngleDeg
                 )
             }
             drawTonearmOnCanvas(
@@ -396,6 +408,7 @@ class VinylWidgetProvider : AppWidgetProvider() {
                         lastRenderedSignature = signature
                         lastStablePlaying = false
                         val palette = resolvePalette(config, appThemeId, effectiveArt)
+                        val frozenAngle = WidgetSheenHelper.freeze(appCtx, WidgetSheenHelper.KEY_VINYL)
                         pushWidgetViews(
                             context = appCtx,
                             manager = manager,
@@ -404,7 +417,8 @@ class VinylWidgetProvider : AppWidgetProvider() {
                             isPlaying = false,
                             armProgress = 0f,
                             albumArt = effectiveArt,
-                            palette = palette
+                            palette = palette,
+                            staticSheenAngleDeg = frozenAngle
                         )
                     }
                     return
@@ -438,6 +452,7 @@ class VinylWidgetProvider : AppWidgetProvider() {
                                 val animPalette = resolvePalette(curConfig, curAppThemeId, animArt)
                                 val finalPalette = resolvePalette(curConfig, curAppThemeId, pausedArt)
 
+                                val frozenAngle = WidgetSheenHelper.freeze(appCtx, WidgetSheenHelper.KEY_VINYL)
                                 val stoppedDiscBmp = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888).also {
                                     drawDiscOnCanvas(
                                         canvas = Canvas(it),
@@ -445,11 +460,12 @@ class VinylWidgetProvider : AppWidgetProvider() {
                                         albumArt = animArt,
                                         palette = animPalette,
                                         monochromeArt = curConfig.colorMode == WidgetColorMode.FULL_BW,
-                                        includeStaticSheen = true
+                                        includeStaticSheen = true,
+                                        staticSheenAngleDeg = frozenAngle
                                     )
                                 }
                                 val freezeSheen = RemoteViews(appCtx.packageName, R.layout.widget_quiet_vinyl).apply {
-                                    setViewVisibility(R.id.widget_sheen_spinner, View.GONE)
+                                    WidgetSheenHelper.clearSpinner(this, R.id.widget_sheen_host)
                                     setImageViewBitmap(R.id.widget_disc_image, stoppedDiscBmp)
                                 }
                                 currentIds.forEach { manager.partiallyUpdateAppWidget(it, freezeSheen) }
@@ -472,7 +488,8 @@ class VinylWidgetProvider : AppWidgetProvider() {
                                             isPlaying = false,
                                             armProgress = 0f,
                                             albumArt = pausedArt,
-                                            palette = finalPalette
+                                            palette = finalPalette,
+                                            staticSheenAngleDeg = frozenAngle
                                         )
                                     }
                                 )
@@ -613,7 +630,8 @@ class VinylWidgetProvider : AppWidgetProvider() {
             isPlaying: Boolean,
             armProgress: Float,
             albumArt: Bitmap?,
-            palette: WidgetPalette
+            palette: WidgetPalette,
+            staticSheenAngleDeg: Float? = null
         ) {
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -637,6 +655,16 @@ class VinylWidgetProvider : AppWidgetProvider() {
 
             val showDisc = isPlaying || !config.hideDiscWhenPaused
             val showRotatingSheen = isPlaying && config.showSheen
+            val spinSlot = if (showRotatingSheen) {
+                WidgetSheenHelper.startOrContinue(context, WidgetSheenHelper.KEY_VINYL)
+            } else {
+                0
+            }
+            val frozenAngle = if (!showRotatingSheen) {
+                staticSheenAngleDeg ?: WidgetSheenHelper.freeze(context, WidgetSheenHelper.KEY_VINYL)
+            } else {
+                0f
+            }
 
             val armBmp = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888).also {
                 drawTonearmOnCanvas(Canvas(it), 480, armProgress, palette)
@@ -655,7 +683,8 @@ class VinylWidgetProvider : AppWidgetProvider() {
                             albumArt = albumArt,
                             palette = palette,
                             monochromeArt = config.colorMode == WidgetColorMode.FULL_BW,
-                            includeStaticSheen = !showRotatingSheen
+                            includeStaticSheen = !showRotatingSheen,
+                            staticSheenAngleDeg = frozenAngle
                         )
                     }
                     setViewVisibility(R.id.widget_disc_image, View.VISIBLE)
@@ -664,10 +693,14 @@ class VinylWidgetProvider : AppWidgetProvider() {
                     setViewVisibility(R.id.widget_disc_image, View.GONE)
                 }
 
-                setViewVisibility(
-                    R.id.widget_sheen_spinner,
-                    if (showRotatingSheen) View.VISIBLE else View.GONE
-                )
+                if (showRotatingSheen) {
+                    WidgetSheenHelper.attachSpinner(
+                        context, this, R.id.widget_sheen_host,
+                        isRect = false, slot = spinSlot, accentColor = palette.accent
+                    )
+                } else {
+                    WidgetSheenHelper.clearSpinner(this, R.id.widget_sheen_host)
+                }
             }
 
             ids.forEach { id ->
@@ -723,7 +756,8 @@ class VinylWidgetProvider : AppWidgetProvider() {
             albumArt: Bitmap?,
             palette: WidgetPalette,
             monochromeArt: Boolean,
-            includeStaticSheen: Boolean = true
+            includeStaticSheen: Boolean = true,
+            staticSheenAngleDeg: Float = 0f
         ) {
             val cx = size * 0.50f
             val cy = size * 0.50f
@@ -752,22 +786,14 @@ class VinylWidgetProvider : AppWidgetProvider() {
             canvas.drawCircle(cx, cy, r, discPaint)
 
             if (includeStaticSheen) {
-                val sweepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = SweepGradient(
-                        cx, cy,
-                        intArrayOf(
-                            Color.TRANSPARENT,
-                            withAlpha(palette.accent, 0.18f),
-                            Color.TRANSPARENT,
-                            Color.TRANSPARENT,
-                            withAlpha(palette.accent, 0.16f),
-                            Color.TRANSPARENT,
-                            Color.TRANSPARENT
-                        ),
-                        floatArrayOf(0.00f, 0.10f, 0.20f, 0.50f, 0.60f, 0.70f, 1.00f)
-                    )
-                }
-                canvas.drawCircle(cx, cy, r, sweepPaint)
+                WidgetSheenHelper.drawStaticSheen(
+                    canvas = canvas,
+                    cx = cx,
+                    cy = cy,
+                    radius = r,
+                    accentColor = palette.accent,
+                    angleDeg = staticSheenAngleDeg
+                )
             }
 
             val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

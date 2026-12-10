@@ -278,15 +278,26 @@ class TurntableWidgetProvider : AppWidgetProvider() {
             )
         }
 
+        fun resolvePreviewAccentColor(
+            context: Context,
+            config: WidgetConfig,
+            albumArt: Bitmap?
+        ): Int {
+            val appThemeId = readSelectedAppThemeId(context)
+            return resolvePalette(config, appThemeId, albumArt).accent
+        }
+
         fun renderPreviewBitmap(
             context: Context,
             config: WidgetConfig,
             isPlaying: Boolean,
             track: TurntablePreviewTrack,
-            formFactor: TurntableFormFactor = TurntableFormFactor.FULL
+            formFactor: TurntableFormFactor = TurntableFormFactor.FULL,
+            includeSheen: Boolean = true,
+            staticSheenAngleDeg: Float = 0f
         ): Bitmap {
             val showDisc = isPlaying || !config.hideDiscWhenPaused
-            val useRotatingSheen = isPlaying && config.showSheen
+            val drawStaticSheen = includeSheen && !(isPlaying && config.showSheen)
             val appThemeId = readSelectedAppThemeId(context)
             val palette = resolvePalette(config, appThemeId, if (showDisc) track.albumArt else null)
             val previewArmProgress = if (isPlaying) 1f else 0f
@@ -306,7 +317,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                     albumArt = track.albumArt,
                     palette = palette,
                     monochromeArt = config.colorMode == WidgetColorMode.FULL_BW,
-                    includeStaticSheen = !useRotatingSheen
+                    includeStaticSheen = drawStaticSheen,
+                    staticSheenAngleDeg = staticSheenAngleDeg
                 )
                 canvas.drawBitmap(sqDisc, 0f, 0f, null)
                 sqDisc.recycle()
@@ -332,7 +344,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                     albumArt = track.albumArt,
                     palette = palette,
                     monochromeArt = config.colorMode == WidgetColorMode.FULL_BW,
-                    includeStaticSheen = !useRotatingSheen
+                    includeStaticSheen = drawStaticSheen,
+                    staticSheenAngleDeg = staticSheenAngleDeg
                 )
                 canvas.drawBitmap(sqDisc, 0f, 0f, null)
                 sqDisc.recycle()
@@ -404,7 +417,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                     albumArt = track.albumArt,
                     palette = palette,
                     monochromeArt = config.colorMode == WidgetColorMode.FULL_BW,
-                    includeStaticSheen = !useRotatingSheen
+                    includeStaticSheen = drawStaticSheen,
+                    staticSheenAngleDeg = staticSheenAngleDeg
                 )
                 canvas.drawBitmap(
                     discBmp,
@@ -486,7 +500,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                 albumArt = track.albumArt,
                 palette = palette,
                 monochromeArt = config.colorMode == WidgetColorMode.FULL_BW,
-                includeStaticSheen = !useRotatingSheen
+                includeStaticSheen = drawStaticSheen,
+                    staticSheenAngleDeg = staticSheenAngleDeg
             )
             canvas.drawBitmap(
                 discBmp,
@@ -747,6 +762,7 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                         lastRenderedSignature = sig
                         lastStablePlaying = false
                         val palette = resolvePalette(config, appThemeId, pausedArt)
+                        val frozenAngle = WidgetSheenHelper.freeze(appCtx, WidgetSheenHelper.KEY_TURNTABLE)
                         pushViewsPerWidget(
                             context = appCtx,
                             manager = manager,
@@ -757,7 +773,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                             title = pausedTitle,
                             artist = pausedArtist,
                             albumArt = pausedArt,
-                            palette = palette
+                            palette = palette,
+                            staticSheenAngleDeg = frozenAngle
                         )
                     }
                     return
@@ -800,15 +817,16 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                                 val finalPalette = resolvePalette(curCfg, curTheme, pausedArt)
                                 val monoArt = curCfg.colorMode == WidgetColorMode.FULL_BW
 
+                                val frozenAngle = WidgetSheenHelper.freeze(appCtx, WidgetSheenHelper.KEY_TURNTABLE)
                                 var stoppedRectDisc: Bitmap? = null
                                 var stoppedSqDisc: Bitmap? = null
                                 currentIds.forEach { wid ->
                                     val box = readWidgetBoxDp(manager, wid)
                                     val ff = classifyFormFactor(box.widthDp, box.heightDp)
                                     val freeze = RemoteViews(appCtx.packageName, R.layout.widget_turntable).apply {
-                                        setViewVisibility(R.id.tt_sheen_spinner, View.GONE)
-                                        setViewVisibility(R.id.tt_sq_sheen_spinner, View.GONE)
-                                        setViewVisibility(R.id.tt_port_sheen_spinner, View.GONE)
+                                        WidgetSheenHelper.clearSpinner(this, R.id.tt_sheen_host)
+                                        WidgetSheenHelper.clearSpinner(this, R.id.tt_sq_sheen_host)
+                                        WidgetSheenHelper.clearSpinner(this, R.id.tt_port_sheen_host)
                                         when {
                                             ff == TurntableFormFactor.SQUARE -> {
                                                 if (stoppedSqDisc == null) {
@@ -817,7 +835,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                                                         albumArt = animArt,
                                                         palette = animPalette,
                                                         monochromeArt = monoArt,
-                                                        includeStaticSheen = true
+                                                        includeStaticSheen = true,
+                                                        staticSheenAngleDeg = frozenAngle
                                                     )
                                                 }
                                                 setImageViewBitmap(R.id.tt_sq_disc_image, stoppedSqDisc)
@@ -829,7 +848,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                                                         albumArt = animArt,
                                                         palette = animPalette,
                                                         monochromeArt = monoArt,
-                                                        includeStaticSheen = true
+                                                        includeStaticSheen = true,
+                                                        staticSheenAngleDeg = frozenAngle
                                                     )
                                                 }
                                                 setImageViewBitmap(R.id.tt_port_disc_image, stoppedSqDisc)
@@ -841,7 +861,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                                                         albumArt = animArt,
                                                         palette = animPalette,
                                                         monochromeArt = monoArt,
-                                                        includeStaticSheen = true
+                                                        includeStaticSheen = true,
+                                                        staticSheenAngleDeg = frozenAngle
                                                     )
                                                 }
                                                 setImageViewBitmap(R.id.tt_disc_image, stoppedRectDisc)
@@ -871,7 +892,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                                             title = pausedTitle,
                                             artist = pausedArtist,
                                             albumArt = pausedArt,
-                                            palette = finalPalette
+                                            palette = finalPalette,
+                                            staticSheenAngleDeg = frozenAngle
                                         )
                                     }
                                 )
@@ -908,7 +930,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
             title: String,
             artist: String,
             albumArt: Bitmap?,
-            palette: DeckPalette
+            palette: DeckPalette,
+            staticSheenAngleDeg: Float? = null
         ) {
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -924,6 +947,17 @@ class TurntableWidgetProvider : AppWidgetProvider() {
             val showDisc = isPlaying || !config.hideDiscWhenPaused
             val showRotatingSheen = isPlaying && config.showSheen
             val monoArt = config.colorMode == WidgetColorMode.FULL_BW
+
+            val spinSlot = if (showRotatingSheen) {
+                WidgetSheenHelper.startOrContinue(context, WidgetSheenHelper.KEY_TURNTABLE)
+            } else {
+                0
+            }
+            val frozenAngle = if (!showRotatingSheen) {
+                staticSheenAngleDeg ?: WidgetSheenHelper.freeze(context, WidgetSheenHelper.KEY_TURNTABLE)
+            } else {
+                0f
+            }
 
             // 獨立機身與按鈕透明度（0~255），設為 0 時仍保持 View.VISIBLE 以保留完整觸控功能
             val chassisAlpha255 = ((config.chassisAlphaPercent.coerceIn(0, 100) / 100f) * 255f).toInt()
@@ -954,7 +988,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                                     albumArt = albumArt,
                                     palette = palette,
                                     monochromeArt = monoArt,
-                                    includeStaticSheen = !showRotatingSheen
+                                    includeStaticSheen = !showRotatingSheen,
+                                    staticSheenAngleDeg = frozenAngle
                                 )
                             }
                             if (sqArmBmp == null) {
@@ -966,10 +1001,16 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                             setViewVisibility(R.id.tt_mode_portrait, View.GONE)
                             setImageViewBitmap(R.id.tt_sq_disc_image, sqDiscBmp)
                             setImageViewBitmap(R.id.tt_sq_arm_image, sqArmBmp)
-                            setViewVisibility(
-                                R.id.tt_sq_sheen_spinner,
-                                if (showRotatingSheen) View.VISIBLE else View.GONE
-                            )
+                            WidgetSheenHelper.clearSpinner(this, R.id.tt_sheen_host)
+                            WidgetSheenHelper.clearSpinner(this, R.id.tt_port_sheen_host)
+                            if (showRotatingSheen) {
+                                WidgetSheenHelper.attachSpinner(
+                                    context, this, R.id.tt_sq_sheen_host,
+                                    isRect = false, slot = spinSlot, accentColor = palette.accent
+                                )
+                            } else {
+                                WidgetSheenHelper.clearSpinner(this, R.id.tt_sq_sheen_host)
+                            }
                             setOnClickPendingIntent(R.id.tt_sq_arm_hitbox, playPi)
                         }
                         formFactor.isPortrait() -> {
@@ -979,7 +1020,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                                     albumArt = albumArt,
                                     palette = palette,
                                     monochromeArt = monoArt,
-                                    includeStaticSheen = !showRotatingSheen
+                                    includeStaticSheen = !showRotatingSheen,
+                                    staticSheenAngleDeg = frozenAngle
                                 )
                             }
                             if (sqArmBmp == null) {
@@ -991,10 +1033,16 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                             setViewVisibility(R.id.tt_mode_portrait, View.VISIBLE)
                             setImageViewBitmap(R.id.tt_port_disc_image, sqDiscBmp)
                             setImageViewBitmap(R.id.tt_port_arm_image, sqArmBmp)
-                            setViewVisibility(
-                                R.id.tt_port_sheen_spinner,
-                                if (showRotatingSheen) View.VISIBLE else View.GONE
-                            )
+                            WidgetSheenHelper.clearSpinner(this, R.id.tt_sheen_host)
+                            WidgetSheenHelper.clearSpinner(this, R.id.tt_sq_sheen_host)
+                            if (showRotatingSheen) {
+                                WidgetSheenHelper.attachSpinner(
+                                    context, this, R.id.tt_port_sheen_host,
+                                    isRect = false, slot = spinSlot, accentColor = palette.accent
+                                )
+                            } else {
+                                WidgetSheenHelper.clearSpinner(this, R.id.tt_port_sheen_host)
+                            }
 
                             if (formFactor == TurntableFormFactor.PORTRAIT_MEDIUM) {
                                 setViewVisibility(R.id.tt_port_btns_medium, View.VISIBLE)
@@ -1019,7 +1067,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                                     albumArt = albumArt,
                                     palette = palette,
                                     monochromeArt = monoArt,
-                                    includeStaticSheen = !showRotatingSheen
+                                    includeStaticSheen = !showRotatingSheen,
+                                    staticSheenAngleDeg = frozenAngle
                                 )
                             }
                             if (rectArmBmp == null) {
@@ -1031,10 +1080,16 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                             setViewVisibility(R.id.tt_mode_portrait, View.GONE)
                             setImageViewBitmap(R.id.tt_disc_image, rectDiscBmp)
                             setImageViewBitmap(R.id.tt_arm_image, rectArmBmp)
-                            setViewVisibility(
-                                R.id.tt_sheen_spinner,
-                                if (showRotatingSheen) View.VISIBLE else View.GONE
-                            )
+                            WidgetSheenHelper.clearSpinner(this, R.id.tt_sq_sheen_host)
+                            WidgetSheenHelper.clearSpinner(this, R.id.tt_port_sheen_host)
+                            if (showRotatingSheen) {
+                                WidgetSheenHelper.attachSpinner(
+                                    context, this, R.id.tt_sheen_host,
+                                    isRect = true, slot = spinSlot, accentColor = palette.accent
+                                )
+                            } else {
+                                WidgetSheenHelper.clearSpinner(this, R.id.tt_sheen_host)
+                            }
 
                             when (formFactor) {
                                 TurntableFormFactor.MEDIUM -> {
@@ -1219,7 +1274,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
             albumArt: Bitmap?,
             palette: DeckPalette,
             monochromeArt: Boolean,
-            includeStaticSheen: Boolean
+            includeStaticSheen: Boolean,
+            staticSheenAngleDeg: Float = 0f
         ) {
             canvas.drawCircle(cx, cy, outerR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.rgb(7, 8, 10)
@@ -1283,17 +1339,14 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                 canvas.drawCircle(cx, cy, r, discPaint)
 
                 if (includeStaticSheen) {
-                    val sweepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        shader = SweepGradient(
-                            cx, cy,
-                            intArrayOf(
-                                Color.TRANSPARENT, withAlpha(palette.accent, 0.20f), Color.TRANSPARENT,
-                                Color.TRANSPARENT, withAlpha(palette.accent, 0.17f), Color.TRANSPARENT, Color.TRANSPARENT
-                            ),
-                            floatArrayOf(0.00f, 0.10f, 0.20f, 0.50f, 0.60f, 0.70f, 1.00f)
-                        )
-                    }
-                    canvas.drawCircle(cx, cy, r, sweepPaint)
+                    WidgetSheenHelper.drawStaticSheen(
+                        canvas = canvas,
+                        cx = cx,
+                        cy = cy,
+                        radius = r,
+                        accentColor = palette.accent,
+                        angleDeg = staticSheenAngleDeg
+                    )
                 }
 
                 canvas.drawCircle(cx, cy, r - 0.9f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1460,7 +1513,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
             albumArt: Bitmap?,
             palette: DeckPalette,
             monochromeArt: Boolean,
-            includeStaticSheen: Boolean
+            includeStaticSheen: Boolean,
+            staticSheenAngleDeg: Float = 0f
         ): Bitmap {
             val bmp = Bitmap.createBitmap(440, 440, Bitmap.Config.ARGB_8888)
             drawPlatterCore(
@@ -1473,7 +1527,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                 albumArt = albumArt,
                 palette = palette,
                 monochromeArt = monochromeArt,
-                includeStaticSheen = includeStaticSheen
+                includeStaticSheen = includeStaticSheen,
+                staticSheenAngleDeg = staticSheenAngleDeg
             )
             return bmp
         }
@@ -1500,7 +1555,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
             albumArt: Bitmap?,
             palette: DeckPalette,
             monochromeArt: Boolean,
-            includeStaticSheen: Boolean
+            includeStaticSheen: Boolean,
+            staticSheenAngleDeg: Float = 0f
         ): Bitmap {
             val bmp = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888)
             drawPlatterCore(
@@ -1513,7 +1569,8 @@ class TurntableWidgetProvider : AppWidgetProvider() {
                 albumArt = albumArt,
                 palette = palette,
                 monochromeArt = monochromeArt,
-                includeStaticSheen = includeStaticSheen
+                includeStaticSheen = includeStaticSheen,
+                staticSheenAngleDeg = staticSheenAngleDeg
             )
             return bmp
         }

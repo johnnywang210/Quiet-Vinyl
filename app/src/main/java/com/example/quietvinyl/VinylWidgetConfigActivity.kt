@@ -8,16 +8,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -127,13 +121,37 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                 var previewPlaying by remember { mutableStateOf(true) }
                 var previewFormFactor by remember { mutableStateOf(detectedFormFactor) }
 
+                val previewShowDisc = previewPlaying || !config.hideDiscWhenPaused
+                val previewAccentColor = remember(isTurntableWidget, config, previewShowDisc, currentArt, turntableTrack) {
+                    val art = if (previewShowDisc) {
+                        if (isTurntableWidget) turntableTrack.albumArt else currentArt
+                    } else {
+                        null
+                    }
+                    val argb = if (isTurntableWidget) {
+                        TurntableWidgetProvider.resolvePreviewAccentColor(
+                            context = this@VinylWidgetConfigActivity,
+                            config = config,
+                            albumArt = art
+                        )
+                    } else {
+                        VinylWidgetProvider.resolvePreviewAccentColor(
+                            context = this@VinylWidgetConfigActivity,
+                            config = config,
+                            albumArt = art
+                        )
+                    }
+                    Color(argb)
+                }
+
                 val vinylPreviewBitmap = remember(isTurntableWidget, config, previewPlaying, currentArt) {
                     if (isTurntableWidget) null
                     else VinylWidgetProvider.renderPreviewBitmap(
                         context = this@VinylWidgetConfigActivity,
                         config = config,
                         isPlaying = previewPlaying,
-                        albumArt = currentArt
+                        albumArt = currentArt,
+                        includeSheen = false
                     )
                 }
 
@@ -150,7 +168,8 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                         config = config,
                         isPlaying = previewPlaying,
                         track = turntableTrack,
-                        formFactor = previewFormFactor
+                        formFactor = previewFormFactor,
+                        includeSheen = false
                     )
                 }
 
@@ -163,16 +182,28 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                     label = "previewScale"
                 )
 
-                val infiniteTransition = rememberInfiniteTransition(label = "sheenTransition")
-                val sheenAngle by infiniteTransition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 360f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 9000, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart
-                    ),
-                    label = "sheenAngle"
-                )
+                // 與桌面小組件同步起始角度：暫停時原地定格，繼續播放時從停住的角度順接旋轉
+                var sheenAngle by remember {
+                    mutableFloatStateOf(
+                        WidgetSheenHelper.currentAngleDeg(
+                            this@VinylWidgetConfigActivity,
+                            if (isTurntableWidget) WidgetSheenHelper.KEY_TURNTABLE else WidgetSheenHelper.KEY_VINYL
+                        )
+                    )
+                }
+                LaunchedEffect(previewPlaying, config.showSheen) {
+                    if (!previewPlaying || !config.showSheen) return@LaunchedEffect
+                    var lastFrameNanos = 0L
+                    while (true) {
+                        withFrameNanos { frameNanos ->
+                            if (lastFrameNanos != 0L) {
+                                val dtSec = (frameNanos - lastFrameNanos) / 1_000_000_000f
+                                sheenAngle = (sheenAngle + dtSec * (360f / 9f)) % 360f
+                            }
+                            lastFrameNanos = frameNanos
+                        }
+                    }
+                }
 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -263,7 +294,7 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                                                 modifier = Modifier.fillMaxSize()
                                             )
 
-                                            if (previewPlaying && config.showSheen) {
+                                            if (previewShowDisc) {
                                                 Canvas(modifier = Modifier.fillMaxSize()) {
                                                     val discCenter = when (previewFormFactor) {
                                                         TurntableFormFactor.SQUARE -> center
@@ -280,7 +311,7 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                                                         TurntableFormFactor.PORTRAIT_TALL -> size.width * (190f / 480f)
                                                         else -> size.height * 0.448607f
                                                     }
-                                                    val innerR = discRadius * 0.54f
+                                                    val innerR = discRadius * 0.535f
                                                     val outerR = discRadius * 0.99f
                                                     val midR = (innerR + outerR) / 2f
                                                     val ringWidth = outerR - innerR
@@ -289,10 +320,14 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                                                         drawCircle(
                                                             brush = Brush.sweepGradient(
                                                                 0.00f to Color.Transparent,
-                                                                0.10f to Color.White.copy(alpha = 0.20f),
+                                                                0.04f to previewAccentColor.copy(alpha = 0.07f),
+                                                                0.10f to previewAccentColor.copy(alpha = 0.20f),
+                                                                0.16f to previewAccentColor.copy(alpha = 0.07f),
                                                                 0.20f to Color.Transparent,
                                                                 0.50f to Color.Transparent,
-                                                                0.60f to Color.White.copy(alpha = 0.17f),
+                                                                0.54f to previewAccentColor.copy(alpha = 0.06f),
+                                                                0.60f to previewAccentColor.copy(alpha = 0.17f),
+                                                                0.66f to previewAccentColor.copy(alpha = 0.06f),
                                                                 0.70f to Color.Transparent,
                                                                 1.00f to Color.Transparent,
                                                                 center = discCenter
@@ -343,10 +378,10 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                                             modifier = Modifier.fillMaxSize()
                                         )
 
-                                        if (previewPlaying && config.showSheen) {
+                                        if (previewShowDisc) {
                                             Canvas(modifier = Modifier.fillMaxSize()) {
                                                 val discRadius = size.minDimension * (188f / 480f)
-                                                val innerR = discRadius * 0.54f
+                                                val innerR = discRadius * 0.535f
                                                 val outerR = discRadius * 0.99f
                                                 val midR = (innerR + outerR) / 2f
                                                 val ringWidth = outerR - innerR
@@ -355,10 +390,14 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                                                     drawCircle(
                                                         brush = Brush.sweepGradient(
                                                             0.00f to Color.Transparent,
-                                                            0.10f to Color.White.copy(alpha = 0.20f),
+                                                            0.04f to previewAccentColor.copy(alpha = 0.07f),
+                                                            0.10f to previewAccentColor.copy(alpha = 0.20f),
+                                                            0.16f to previewAccentColor.copy(alpha = 0.07f),
                                                             0.20f to Color.Transparent,
                                                             0.50f to Color.Transparent,
-                                                            0.60f to Color.White.copy(alpha = 0.17f),
+                                                            0.54f to previewAccentColor.copy(alpha = 0.06f),
+                                                            0.60f to previewAccentColor.copy(alpha = 0.17f),
+                                                            0.66f to previewAccentColor.copy(alpha = 0.06f),
                                                             0.70f to Color.Transparent,
                                                             1.00f to Color.Transparent,
                                                             center = center

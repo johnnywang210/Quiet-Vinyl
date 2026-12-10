@@ -14,10 +14,14 @@
                 android:centerX="240"
                 android:centerY="240">
                 <item android:offset="0.00" android:color="#00FFFFFF" />
+                <item android:offset="0.04" android:color="#12FFFFFF" />
                 <item android:offset="0.10" android:color="#33FFFFFF" />
+                <item android:offset="0.16" android:color="#12FFFFFF" />
                 <item android:offset="0.20" android:color="#00FFFFFF" />
                 <item android:offset="0.50" android:color="#00FFFFFF" />
+                <item android:offset="0.54" android:color="#0FFFFFFF" />
                 <item android:offset="0.60" android:color="#2BFFFFFF" />
+                <item android:offset="0.66" android:color="#0FFFFFFF" />
                 <item android:offset="0.70" android:color="#00FFFFFF" />
                 <item android:offset="1.00" android:color="#00FFFFFF" />
             </gradient>
