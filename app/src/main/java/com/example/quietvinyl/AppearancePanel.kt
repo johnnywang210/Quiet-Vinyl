@@ -232,7 +232,22 @@ fun AppearancePanel(
                         dockAtTop = dockAtTop,
                         theme = theme,
                         onToggleDock = { if (!isScrubbing) dockAtTop = !dockAtTop },
-                        onClose = { if (!isScrubbing) onClose() }
+                        onClose = { if (!isScrubbing) onClose() },
+                        onReset = when (activeTab) {
+                            0 -> ({
+                                if (!isScrubbing) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onResetBg()
+                                }
+                            })
+                            1 -> ({
+                                if (!isScrubbing) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onResetDiscStyle()
+                                }
+                            })
+                            else -> null
+                        }
                     )
                 }
 
@@ -323,22 +338,7 @@ fun AppearancePanel(
                                         )
                                     }
 
-                                    Text(
-                                        text = "重置背景",
-                                        color = theme.accent,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .background(theme.trackBg.copy(alpha = 0.8f))
-                                            .clickable {
-                                                if (!isScrubbing) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    onResetBg()
-                                                }
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 3.dp)
-                                    )
+
                                 }
 
                                 if (bgConfig.enabled) {
@@ -501,22 +501,7 @@ fun AppearancePanel(
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
-                                    Text(
-                                        text = "重置盤面",
-                                        color = theme.accent,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .background(theme.trackBg.copy(alpha = 0.8f))
-                                            .clickable {
-                                                if (!isScrubbing) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    onResetDiscStyle()
-                                                }
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 3.dp)
-                                    )
+
                                 }
 
                                 PanelToggleRow(

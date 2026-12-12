@@ -86,6 +86,18 @@ import kotlin.math.sin
 import android.os.SystemClock
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.coroutines.delay
+import androidx.compose.ui.window.Dialog
 
 internal val GentleEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
@@ -461,7 +473,8 @@ internal fun PanelHeaderIconButtons(
     dockAtTop: Boolean,
     theme: VinylThemeColors,
     onToggleDock: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onReset: (() -> Unit)? = null
 ) {
     val arrowRotation by animateFloatAsState(
         targetValue = if (dockAtTop) 180f else 0f,
@@ -487,6 +500,54 @@ internal fun PanelHeaderIconButtons(
     val dockIconColor = lerp(theme.muted, theme.soft, 0.80f)
 
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (onReset != null) {
+            val resetInteraction = remember { MutableInteractionSource() }
+            val resetPressed by resetInteraction.collectIsPressedAsState()
+            val resetScale by animateFloatAsState(
+                targetValue = if (resetPressed) 0.88f else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                label = "resetPressScale"
+            )
+            Box(
+                modifier = Modifier
+                    .size(width = 34.dp, height = 30.dp)
+                    .scale(resetScale)
+                    .clip(CircleShape)
+                    .background(theme.trackBg)
+                    .clickable(
+                        interactionSource = resetInteraction,
+                        indication = null,
+                        onClick = onReset
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.size(16.dp)) {
+                    val sw = 1.8.dp.toPx()
+                    val cx = size.width / 2f
+                    val cy = size.height * 0.54f
+                    val r = size.minDimension * 0.35f
+                    drawArc(
+                        color = dockIconColor,
+                        startAngle = -85f,
+                        sweepAngle = 265f,
+                        useCenter = false,
+                        topLeft = Offset(cx - r, cy - r),
+                        size = Size(r * 2f, r * 2f),
+                        style = Stroke(width = sw, cap = StrokeCap.Round)
+                    )
+                    // 俐落逆時針箭頭（精準對齊 12 點鐘弧線起點，向左指）
+                    val ax = cx - 0.4.dp.toPx()
+                    val ay = cy - r
+                    val wing = 2.5.dp.toPx()
+                    val p = Path().apply {
+                        moveTo(ax + wing, ay - wing)
+                        lineTo(ax, ay)
+                        lineTo(ax + wing, ay + wing)
+                    }
+                    drawPath(p, dockIconColor, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+            }
+        }
         Box(
             modifier = Modifier
                 .size(width = 34.dp, height = 30.dp)
@@ -810,7 +871,17 @@ fun CustomizationPanel(
                         dockAtTop = dockAtTop,
                         theme = theme,
                         onToggleDock = { if (!isScrubbing) dockAtTop = !dockAtTop },
-                        onClose = { if (!isScrubbing) onClose() }
+                        onClose = { if (!isScrubbing) onClose() },
+                        onReset = {
+                            if (!isScrubbing) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                when (layoutCategory) {
+                                    0 -> onResetCategory(0)
+                                    5 -> onUpdateGesture(GestureConfig())
+                                    else -> onResetCategory(layoutCategory)
+                                }
+                            }
+                        }
                     )
                 }
 
@@ -892,32 +963,27 @@ fun CustomizationPanel(
                                     .fillMaxWidth()
                                     .graphicsLayer { alpha = chromeAlpha }
                             ) {
-                                Text(
-                                    text = "放大落點（唱片飛向位置）",
-                                    color = theme.soft.copy(alpha = 0.9f),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(bottom = 6.dp)
-                                )
                                 ZoomAnchor.entries.chunked(3).forEachIndexed { rowIdx, rowItems ->
                                     if (rowIdx > 0) Spacer(modifier = Modifier.height(6.dp))
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(40.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
                                         rowItems.forEach { anchor ->
-                                            ExpressiveChip(
-                                                text = anchor.label,
+                                            ExpressiveIconTab(
                                                 selected = currentZoomAnchor == anchor.id,
                                                 theme = theme,
-                                                modifier = Modifier.weight(1f),
                                                 onClick = {
                                                     if (!isScrubbing) {
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         onSelectZoomAnchor(anchor)
                                                     }
                                                 }
-                                            )
+                                            ) { iconColor ->
+                                                drawZoomAnchorGlyph(anchor, iconColor)
+                                            }
                                         }
                                     }
                                 }
@@ -1051,58 +1117,88 @@ fun CustomizationPanel(
                         }
 
                         3 -> {
-                            val seekYLabel = if (controlsHidden) "上下" else "條上下"
-                            val seekWLabel = if (controlsHidden) "寬度" else "條寬度"
+                            // 第一行：進度條圖標
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp, bottom = 2.dp)
+                                    .graphicsLayer { alpha = chromeAlpha },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Canvas(modifier = Modifier.size(16.dp)) {
+                                    drawControlsGlyph(theme.accent, seekOnly = true)
+                                }
+                            }
+                            // 第二行：上下圖標 + 進度條上下滑桿
                             ExpressiveSlider(
-                                label = seekYLabel,
+                                label = "進度條上下",
                                 value = tuning.seekOffsetY,
                                 range = seekMinY..seekMaxY,
                                 valueText = String.format(Locale.US, "%+.0f", tuning.seekOffsetY),
                                 theme = theme,
+                                sliderId = "seekY",
                                 activeScrubId = activeScrubId,
                                 hiddenAlpha = chromeAlpha,
                                 onScrubStateChange = { dragging ->
-                                    activeScrubId = if (dragging) seekYLabel else if (activeScrubId == seekYLabel) null else activeScrubId
+                                    activeScrubId = if (dragging) "seekY" else if (activeScrubId == "seekY") null else activeScrubId
                                 },
                                 onValueChange = { onUpdateTuning(tuning.copy(seekOffsetY = it)) }
                             )
+                            // 第三行：大小圖標 + 進度條大小滑桿
                             ExpressiveSlider(
-                                label = seekWLabel,
+                                label = "進度條大小",
                                 value = tuning.seekWidthScale,
                                 range = 0.30f..1.60f,
                                 valueText = String.format(Locale.US, "%.2fx", tuning.seekWidthScale),
                                 theme = theme,
+                                sliderId = "seekW",
                                 activeScrubId = activeScrubId,
                                 hiddenAlpha = chromeAlpha,
                                 onScrubStateChange = { dragging ->
-                                    activeScrubId = if (dragging) seekWLabel else if (activeScrubId == seekWLabel) null else activeScrubId
+                                    activeScrubId = if (dragging) "seekW" else if (activeScrubId == "seekW") null else activeScrubId
                                 },
                                 onValueChange = { onUpdateTuning(tuning.copy(seekWidthScale = it)) }
                             )
                             if (!controlsHidden) {
+                                // 第四行：按鈕圖標
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp, bottom = 2.dp)
+                                        .graphicsLayer { alpha = chromeAlpha },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Canvas(modifier = Modifier.size(16.dp)) {
+                                        drawControlsGlyph(theme.accent, seekOnly = false)
+                                    }
+                                }
+                                // 第五行：上下圖標 + 按鈕上下滑桿
                                 ExpressiveSlider(
-                                    label = "鍵上下",
+                                    label = "按鍵上下",
                                     value = tuning.controlsOffsetY,
                                     range = ctrlMinY..ctrlMaxY,
                                     valueText = String.format(Locale.US, "%+.0f", tuning.controlsOffsetY),
                                     theme = theme,
+                                    sliderId = "ctrlY",
                                     activeScrubId = activeScrubId,
                                     hiddenAlpha = chromeAlpha,
                                     onScrubStateChange = { dragging ->
-                                        activeScrubId = if (dragging) "鍵上下" else if (activeScrubId == "鍵上下") null else activeScrubId
+                                        activeScrubId = if (dragging) "ctrlY" else if (activeScrubId == "ctrlY") null else activeScrubId
                                     },
                                     onValueChange = { onUpdateTuning(tuning.copy(controlsOffsetY = it)) }
                                 )
+                                // 第六行：大小圖標 + 按鈕大小滑桿
                                 ExpressiveSlider(
-                                    label = "鍵縮放",
+                                    label = "按鍵大小",
                                     value = tuning.controlsScale,
                                     range = 0.65f..1.50f,
                                     valueText = String.format(Locale.US, "%.2fx", tuning.controlsScale),
                                     theme = theme,
+                                    sliderId = "ctrlS",
                                     activeScrubId = activeScrubId,
                                     hiddenAlpha = chromeAlpha,
                                     onScrubStateChange = { dragging ->
-                                        activeScrubId = if (dragging) "鍵縮放" else if (activeScrubId == "鍵縮放") null else activeScrubId
+                                        activeScrubId = if (dragging) "ctrlS" else if (activeScrubId == "ctrlS") null else activeScrubId
                                     },
                                     onValueChange = { onUpdateTuning(tuning.copy(controlsScale = it)) }
                                 )
@@ -1300,42 +1396,7 @@ fun CustomizationPanel(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { alpha = chromeAlpha },
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    val resetLabel = when (layoutCategory) {
-                        0 -> "重置唱片位置"
-                        1 -> "重置唱臂設定"
-                        2 -> "重置歌名設定"
-                        3 -> if (controlsHidden) "重置進度條" else "重置按鍵與進度條"
-                        4 -> "重置歌詞設定"
-                        else -> "重置互動設定"
-                    }
-                    Text(
-                        text = resetLabel,
-                        color = theme.accent,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(theme.trackBg.copy(alpha = 0.8f))
-                            .clickable {
-                                if (!isScrubbing) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    when (layoutCategory) {
-                                        0 -> onResetCategory(0)
-                                        5 -> onUpdateGesture(GestureConfig())
-                                        else -> onResetCategory(layoutCategory)
-                                    }
-                                }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 3.dp)
-                    )
-                }
+
 
                 if (!dockAtTop) {
                     Spacer(modifier = Modifier.height(10.dp))
@@ -1547,14 +1608,14 @@ internal fun ExpressiveSlider(
             },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = label,
-            color = theme.soft.copy(alpha = if (isSelfScrubbing) 1f else 0.9f),
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            style = TextStyle(shadow = scrubShadow),
-            modifier = Modifier.width(42.dp)
-        )
+        Box(
+            modifier = Modifier.width(30.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Canvas(modifier = Modifier.size(16.dp)) {
+                drawSliderGlyph(label, theme.soft.copy(alpha = if (isSelfScrubbing) 1f else 0.85f))
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -1631,14 +1692,385 @@ internal fun ExpressiveSlider(
             }
         }
 
-        Text(
-            text = valueText,
-            color = if (isSelfScrubbing) theme.soft else theme.muted,
-            fontSize = 11.sp,
-            textAlign = TextAlign.End,
-            style = TextStyle(shadow = scrubShadow),
-            modifier = Modifier.width(44.dp)
-        )
+        val haptic = LocalHapticFeedback.current
+        var showInputDialog by remember { mutableStateOf(false) }
+
+        val isNormalizedPercent = valueText.endsWith("%") &&
+                abs(range.endInclusive) <= 1.05f &&
+                abs(range.start) <= 1.05f
+        val displayScale = if (isNormalizedPercent) 100f else 1f
+        val isDecimalUnit = valueText.endsWith("x") ||
+                (!isNormalizedPercent && (range.endInclusive - range.start) <= 5f)
+        val unitSuffix = when {
+            valueText.endsWith("%") -> "%"
+            valueText.endsWith("x") -> "x"
+            valueText.endsWith("°") -> "°"
+            valueText.endsWith("px") -> "px"
+            valueText.endsWith("秒") -> "秒"
+            else -> ""
+        }
+        val displayMin = range.start * displayScale
+        val displayMax = range.endInclusive * displayScale
+        val fineStep = if (isDecimalUnit) 0.01f else 1f
+
+        fun formatInputNum(displayVal: Float): String = if (isDecimalUnit) {
+            String.format(Locale.US, "%.2f", displayVal)
+        } else {
+            displayVal.roundToInt().toString()
+        }
+
+        Box(
+            modifier = Modifier
+                .width(50.dp)
+                .height(26.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    if (isSelfScrubbing) Color.Transparent
+                    else theme.trackBg.copy(alpha = 0.55f)
+                )
+                .clickable(enabled = !isDragging && activeScrubId == null) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    showInputDialog = true
+                }
+                .padding(horizontal = 4.dp),
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            Text(
+                text = valueText,
+                color = if (isSelfScrubbing) theme.soft else theme.soft.copy(alpha = 0.88f),
+                fontSize = 11.sp,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                style = TextStyle(shadow = scrubShadow)
+            )
+        }
+
+        if (showInputDialog) {
+            val initialText = formatInputNum(value * displayScale)
+            var fieldValue by remember(showInputDialog) {
+                mutableStateOf(
+                    TextFieldValue(
+                        text = initialText,
+                        selection = TextRange(0, initialText.length)
+                    )
+                )
+            }
+            val focusRequester = remember { FocusRequester() }
+
+            LaunchedEffect(Unit) {
+                delay(60L)
+                try {
+                    focusRequester.requestFocus()
+                } catch (_: Exception) {
+                }
+            }
+
+            fun commitInput() {
+                val cleaned = fieldValue.text
+                    .trim()
+                    .replace("＋", "+")
+                    .replace("－", "-")
+                    .replace("−", "-")
+                    .replace("%", "")
+                    .replace("x", "", ignoreCase = true)
+                    .replace("°", "")
+                    .replace("px", "", ignoreCase = true)
+                    .replace("秒", "")
+                    .trim()
+                val parsed = cleaned.toFloatOrNull()
+                if (parsed != null) {
+                    val raw = (parsed / displayScale).coerceIn(range.start, range.endInclusive)
+                    latestOnChange(raw)
+                }
+                showInputDialog = false
+            }
+
+            fun nudgeInput(delta: Float) {
+                val cur = fieldValue.text.trim().toFloatOrNull() ?: (value * displayScale)
+                val next = (cur + delta).coerceIn(displayMin, displayMax)
+                val nextStr = formatInputNum(next)
+                fieldValue = TextFieldValue(nextStr, TextRange(nextStr.length))
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+
+            val rangeHint = "範圍：${formatInputNum(displayMin)} ~ ${formatInputNum(displayMax)}$unitSuffix"
+
+            Dialog(onDismissRequest = { showInputDialog = false }) {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = theme.surface.copy(alpha = 0.98f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(theme.trackBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Canvas(modifier = Modifier.size(16.dp)) {
+                                        drawSliderGlyph(label, theme.accent)
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = label,
+                                        color = theme.soft,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = rangeHint,
+                                        color = theme.muted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BasicTextField(
+                                value = fieldValue,
+                                onValueChange = { next ->
+                                    val filtered = next.text.filter {
+                                        it.isDigit() || it == '.' || it == '-' || it == '+'
+                                    }.take(10)
+                                    fieldValue = next.copy(
+                                        text = filtered,
+                                        selection = TextRange(
+                                            next.selection.start.coerceIn(0, filtered.length),
+                                            next.selection.end.coerceIn(0, filtered.length)
+                                        )
+                                    )
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = if (isDecimalUnit) KeyboardType.Decimal else KeyboardType.Number,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { commitInput() }
+                                ),
+                                textStyle = TextStyle(
+                                    color = theme.soft,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                cursorBrush = SolidColor(theme.accent),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(focusRequester),
+                                decorationBox = { innerTextField ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(theme.trackBg)
+                                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            innerTextField()
+                                        }
+                                        if (unitSuffix.isNotEmpty()) {
+                                            Text(
+                                                text = unitSuffix,
+                                                color = theme.muted,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+
+                            if (range.start < 0f) {
+                                val signInter = remember { MutableInteractionSource() }
+                                val signPressed by signInter.collectIsPressedAsState()
+                                val signScale by animateFloatAsState(
+                                    targetValue = if (signPressed) 0.90f else 1f,
+                                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                    label = "signScale"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .scale(signScale)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(theme.trackBg)
+                                        .clickable(interactionSource = signInter, indication = null) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val t = fieldValue.text.trim()
+                                            val toggled = when {
+                                                t.startsWith("-") -> t.removePrefix("-")
+                                                t.startsWith("+") -> "-${t.removePrefix("+")}"
+                                                t.isEmpty() -> "-"
+                                                else -> "-$t"
+                                            }
+                                            fieldValue = TextFieldValue(toggled, TextRange(toggled.length))
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "±",
+                                        color = theme.accent,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val stepLabel = if (isDecimalUnit) "0.01" else "1"
+                            val minusInter = remember { MutableInteractionSource() }
+                            val minusPressed by minusInter.collectIsPressedAsState()
+                            val minusScale by animateFloatAsState(
+                                targetValue = if (minusPressed) 0.93f else 1f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                label = "minusScale"
+                            )
+                            val plusInter = remember { MutableInteractionSource() }
+                            val plusPressed by plusInter.collectIsPressedAsState()
+                            val plusScale by animateFloatAsState(
+                                targetValue = if (plusPressed) 0.93f else 1f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                label = "plusScale"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .scale(minusScale)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(theme.trackBg)
+                                    .clickable(interactionSource = minusInter, indication = null) {
+                                        nudgeInput(-fineStep)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "-$stepLabel",
+                                    color = theme.soft,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .scale(plusScale)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(theme.trackBg)
+                                    .clickable(interactionSource = plusInter, indication = null) {
+                                        nudgeInput(fineStep)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "+$stepLabel",
+                                    color = theme.soft,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        // Material 3 Expressive 純圖標操作列（取消 × / 套用 ✓）
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val cancelInter = remember { MutableInteractionSource() }
+                            val cancelPressed by cancelInter.collectIsPressedAsState()
+                            val cancelScale by animateFloatAsState(
+                                targetValue = if (cancelPressed) 0.92f else 1f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                label = "cancelScale"
+                            )
+                            val okInter = remember { MutableInteractionSource() }
+                            val okPressed by okInter.collectIsPressedAsState()
+                            val okScale by animateFloatAsState(
+                                targetValue = if (okPressed) 0.92f else 1f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                label = "okScale"
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .scale(cancelScale)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(theme.trackBg)
+                                    .clickable(interactionSource = cancelInter, indication = null) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showInputDialog = false
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.size(16.dp)) {
+                                    val c = lerp(theme.muted, theme.soft, 0.72f)
+                                    val sw = 2.dp.toPx()
+                                    drawLine(c, Offset(size.width * 0.24f, size.height * 0.24f), Offset(size.width * 0.76f, size.height * 0.76f), sw, StrokeCap.Round)
+                                    drawLine(c, Offset(size.width * 0.76f, size.height * 0.24f), Offset(size.width * 0.24f, size.height * 0.76f), sw, StrokeCap.Round)
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1.35f)
+                                    .height(44.dp)
+                                    .scale(okScale)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(theme.accent)
+                                    .clickable(interactionSource = okInter, indication = null) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        commitInput()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.size(18.dp)) {
+                                    val p = Path().apply {
+                                        moveTo(size.width * 0.18f, size.height * 0.52f)
+                                        lineTo(size.width * 0.42f, size.height * 0.76f)
+                                        lineTo(size.width * 0.84f, size.height * 0.26f)
+                                    }
+                                    drawPath(
+                                        path = p,
+                                        color = OledBlack,
+                                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2042,5 +2474,179 @@ fun NextIcon(color: Color) {
             size = Size(size.width * 0.13f, size.height * 0.60f),
             cornerRadius = CornerRadius(3f, 3f)
         )
+    }
+}
+
+/**
+ * 放大落點（自動 / 左上 / 右上 / 左側 / 右側 / 底部）極簡幾何圖示
+ */
+internal fun DrawScope.drawZoomAnchorGlyph(anchor: ZoomAnchor, color: Color) {
+    val sw = 1.6.dp.toPx()
+    val w = size.width
+    val h = size.height
+    if (anchor == ZoomAnchor.AUTO) {
+        // 四角星芒代表自動智慧落點
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val rOuter = size.minDimension * 0.40f
+        val rInner = size.minDimension * 0.14f
+        val p = Path().apply {
+            moveTo(cx, cy - rOuter)
+            quadraticTo(cx, cy, cx + rOuter, cy)
+            quadraticTo(cx, cy, cx, cy + rOuter)
+            quadraticTo(cx, cy, cx - rOuter, cy)
+            quadraticTo(cx, cy, cx, cy - rOuter)
+            close()
+        }
+        drawPath(p, color = color.copy(alpha = 0.22f))
+        drawPath(p, color = color, style = Stroke(width = sw, join = StrokeJoin.Round))
+        drawCircle(color, radius = rInner * 0.45f, center = Offset(cx, cy))
+        return
+    }
+    // 螢幕外框
+    val pad = size.minDimension * 0.14f
+    val fw = w - pad * 2f
+    val fh = h - pad * 2f
+    drawRoundRect(
+        color = color.copy(alpha = 0.48f),
+        topLeft = Offset(pad, pad),
+        size = Size(fw, fh),
+        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+        style = Stroke(width = 1.3.dp.toPx())
+    )
+    val dotR = size.minDimension * 0.145f
+    val dotCenter = when (anchor) {
+        ZoomAnchor.TOP_LEFT -> Offset(pad + fw * 0.28f, pad + fh * 0.28f)
+        ZoomAnchor.TOP_RIGHT -> Offset(pad + fw * 0.72f, pad + fh * 0.28f)
+        ZoomAnchor.LEFT -> Offset(pad + fw * 0.25f, pad + fh * 0.50f)
+        ZoomAnchor.RIGHT -> Offset(pad + fw * 0.75f, pad + fh * 0.50f)
+        ZoomAnchor.BOTTOM -> Offset(pad + fw * 0.50f, pad + fh * 0.74f)
+        else -> Offset(w * 0.5f, h * 0.5f)
+    }
+    drawCircle(color = color, radius = dotR, center = dotCenter)
+}
+
+/**
+ * 滑桿左側極簡幾何圖示（取代重複中文標籤）
+ */
+internal fun DrawScope.drawSliderGlyph(label: String, color: Color) {
+    val sw = 1.55.dp.toPx()
+    val w = size.width
+    val h = size.height
+    val cx = w * 0.5f
+    val cy = h * 0.5f
+    when (label) {
+        "大小", "縮放", "鍵縮放", "進度條大小", "按鍵大小", "寬度", "條寬度" -> {
+            // 對角雙向縮放箭頭
+            drawLine(color, Offset(w * 0.22f, h * 0.78f), Offset(w * 0.78f, h * 0.22f), sw, StrokeCap.Round)
+            val p1 = Path().apply {
+                moveTo(w * 0.54f, h * 0.22f)
+                lineTo(w * 0.78f, h * 0.22f)
+                lineTo(w * 0.78f, h * 0.46f)
+            }
+            val p2 = Path().apply {
+                moveTo(w * 0.46f, h * 0.78f)
+                lineTo(w * 0.22f, h * 0.78f)
+                lineTo(w * 0.22f, h * 0.54f)
+            }
+            drawPath(p1, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(p2, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        "左右" -> {
+            // 水平雙向箭頭
+            drawLine(color, Offset(w * 0.16f, cy), Offset(w * 0.84f, cy), sw, StrokeCap.Round)
+            val p1 = Path().apply {
+                moveTo(w * 0.34f, h * 0.30f); lineTo(w * 0.16f, cy); lineTo(w * 0.34f, h * 0.70f)
+            }
+            val p2 = Path().apply {
+                moveTo(w * 0.66f, h * 0.30f); lineTo(w * 0.84f, cy); lineTo(w * 0.66f, h * 0.70f)
+            }
+            drawPath(p1, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(p2, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        "上下", "鍵上下", "進度條上下", "按鍵上下", "條上下" -> {
+            // 垂直雙向箭頭
+            drawLine(color, Offset(cx, h * 0.16f), Offset(cx, h * 0.84f), sw, StrokeCap.Round)
+            val p1 = Path().apply {
+                moveTo(w * 0.30f, h * 0.34f); lineTo(cx, h * 0.16f); lineTo(w * 0.70f, h * 0.34f)
+            }
+            val p2 = Path().apply {
+                moveTo(w * 0.30f, h * 0.66f); lineTo(cx, h * 0.84f); lineTo(w * 0.70f, h * 0.66f)
+            }
+            drawPath(p1, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(p2, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        "角度" -> {
+            val r = size.minDimension * 0.36f
+            drawArc(color, -40f, 260f, false, Offset(cx - r, cy - r), Size(r * 2f, r * 2f), style = Stroke(sw, cap = StrokeCap.Round))
+            drawCircle(color, 1.8.dp.toPx(), Offset(cx, cy))
+        }
+        "邊距" -> {
+            drawLine(color, Offset(w * 0.18f, h * 0.20f), Offset(w * 0.18f, h * 0.80f), sw, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.36f, cy), Offset(w * 0.84f, cy), sw, StrokeCap.Round)
+            val p = Path().apply {
+                moveTo(w * 0.66f, h * 0.32f); lineTo(w * 0.84f, cy); lineTo(w * 0.66f, h * 0.68f)
+            }
+            drawPath(p, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        "透明" -> {
+            val r = size.minDimension * 0.34f
+            drawCircle(color.copy(alpha = 0.35f), r, Offset(cx - r * 0.25f, cy))
+            drawCircle(color, r, Offset(cx + r * 0.25f, cy), style = Stroke(sw))
+        }
+        "間距" -> {
+            drawLine(color, Offset(w * 0.18f, h * 0.24f), Offset(w * 0.82f, h * 0.24f), sw, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.18f, h * 0.76f), Offset(w * 0.82f, h * 0.76f), sw, StrokeCap.Round)
+            drawLine(color.copy(alpha = 0.65f), Offset(cx, h * 0.38f), Offset(cx, h * 0.62f), sw, StrokeCap.Round)
+        }
+        "粗細" -> {
+            drawLine(color.copy(alpha = 0.5f), Offset(w * 0.20f, h * 0.32f), Offset(w * 0.80f, h * 0.32f), 1.1.dp.toPx(), StrokeCap.Round)
+            drawLine(color, Offset(w * 0.20f, h * 0.68f), Offset(w * 0.80f, h * 0.68f), 2.8.dp.toPx(), StrokeCap.Round)
+        }
+        "圈速" -> {
+            val r = size.minDimension * 0.36f
+            drawCircle(color.copy(alpha = 0.55f), r, Offset(cx, cy), style = Stroke(sw))
+            drawLine(color, Offset(cx, cy), Offset(cx + r * 0.55f, cy - r * 0.45f), sw, StrokeCap.Round)
+            drawCircle(color, 1.5.dp.toPx(), Offset(cx, cy))
+        }
+        "震度" -> {
+            val p = Path().apply {
+                moveTo(w * 0.14f, cy)
+                lineTo(w * 0.32f, h * 0.24f)
+                lineTo(w * 0.50f, h * 0.76f)
+                lineTo(w * 0.68f, h * 0.24f)
+                lineTo(w * 0.86f, cy)
+            }
+            drawPath(p, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        "模糊" -> {
+            drawCircle(color.copy(alpha = 0.25f), size.minDimension * 0.40f, Offset(cx, cy))
+            drawCircle(color.copy(alpha = 0.55f), size.minDimension * 0.25f, Offset(cx, cy))
+            drawCircle(color, size.minDimension * 0.12f, Offset(cx, cy))
+        }
+        "暗度" -> {
+            val r = size.minDimension * 0.34f
+            drawCircle(color, r, Offset(cx, cy), style = Stroke(sw))
+            drawArc(color, -90f, 180f, true, Offset(cx - r, cy - r), Size(r * 2f, r * 2f))
+        }
+        "亮度" -> {
+            val r = size.minDimension * 0.19f
+            drawCircle(color, r, Offset(cx, cy), style = Stroke(sw))
+            for (k in 0 until 8) {
+                val a = k * (PI.toFloat() / 4f)
+                drawLine(
+                    color,
+                    Offset(cx + cos(a) * size.minDimension * 0.30f, cy + sin(a) * size.minDimension * 0.30f),
+                    Offset(cx + cos(a) * size.minDimension * 0.44f, cy + sin(a) * size.minDimension * 0.44f),
+                    1.3.dp.toPx(),
+                    StrokeCap.Round
+                )
+            }
+        }
+        else -> {
+            // 通用進度條/滑桿符號
+            drawLine(color, Offset(w * 0.16f, cy), Offset(w * 0.84f, cy), sw, StrokeCap.Round)
+            drawCircle(color, 2.4.dp.toPx(), Offset(w * 0.60f, cy))
+        }
     }
 }

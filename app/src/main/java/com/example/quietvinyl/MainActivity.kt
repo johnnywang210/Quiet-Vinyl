@@ -182,7 +182,7 @@ fun QuietVinylApp(
     val scope = rememberCoroutineScope()
 
     var selectedThemeId by remember {
-        mutableStateOf(prefs.getString("theme_id", "ocean") ?: "ocean")
+        mutableStateOf(prefs.getString("theme_id", "dynamic") ?: "dynamic")
     }
     var layoutTunings by remember { mutableStateOf(LayoutStorage.loadAll(prefs)) }
     var bgConfig by remember { mutableStateOf(BackgroundStorage.load(prefs)) }
@@ -256,7 +256,12 @@ fun QuietVinylApp(
     }
     val targetThemeColors = remember(selectedPreset, trackState.albumArt) {
         if (selectedPreset.isDynamic) {
-            extractDynamicTheme(trackState.albumArt?.bitmap)
+            val bmp = trackState.albumArt?.bitmap
+            if (bmp != null) {
+                extractDynamicTheme(bmp)
+            } else {
+                ThemePresets.firstOrNull { it.id == "mono" }?.colors ?: extractDynamicTheme(null)
+            }
         } else {
             selectedPreset.colors
         }
@@ -1934,7 +1939,7 @@ fun QuietVinylApp(
                         gestureConfig = GestureStorage.load(prefs)
                         bgConfig = BackgroundStorage.load(prefs)
                         burnInConfig = BurnInStorage.load(prefs)
-                        selectedThemeId = prefs.getString("theme_id", "ocean") ?: "ocean"
+                        selectedThemeId = prefs.getString("theme_id", "dynamic") ?: "dynamic"
                         pureViewEnabled = PureViewStorage.load(prefs)
                         hdArtEnabled = prefs.getBoolean("hd_art_enabled", false)
                         VinylWidgetProvider.syncFromSystem(context, forceRender = true)
