@@ -51,13 +51,14 @@ import android.widget.Toast
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.window.Dialog
 
 data class BurnInConfig(
     val enabled: Boolean = true,
@@ -582,10 +583,9 @@ fun AppearancePanel(
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clip(RoundedCornerShape(16.dp))
                                                     .background(theme.trackBg)
-                                                    .border(1.dp, theme.accent.copy(alpha = 0.32f), RoundedCornerShape(14.dp))
-                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                                    .padding(horizontal = 12.dp, vertical = 9.dp)
                                             ) {
                                                 if (discStyle.deadWaxCustom.isEmpty()) {
                                                     Text(
@@ -793,48 +793,104 @@ fun AppearancePanel(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(
-                                            text = "複製設定碼",
-                                            color = theme.soft,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            textAlign = TextAlign.Center,
+                                        val copyInter = remember { MutableInteractionSource() }
+                                        val copyPressed by copyInter.collectIsPressedAsState()
+                                        val copyScale by animateFloatAsState(
+                                            targetValue = if (copyPressed) 0.94f else 1f,
+                                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                            label = "copyPresetScale"
+                                        )
+                                        val importInter = remember { MutableInteractionSource() }
+                                        val importPressed by importInter.collectIsPressedAsState()
+                                        val importScale by animateFloatAsState(
+                                            targetValue = if (importPressed) 0.94f else 1f,
+                                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                            label = "importPresetScale"
+                                        )
+
+                                        Row(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .clip(RoundedCornerShape(14.dp))
+                                                .height(40.dp)
+                                                .scale(copyScale)
+                                                .clip(RoundedCornerShape(20.dp))
                                                 .background(theme.trackBg)
-                                                .clickable {
+                                                .clickable(interactionSource = copyInter, indication = null) {
                                                     if (!isScrubbing) {
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         val code = onExportPreset()
                                                         if (code.isNotEmpty()) {
                                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                                             cm?.setPrimaryClip(ClipData.newPlainText("Quiet Vinyl Preset", code))
-                                                            Toast.makeText(context, "已複製全部排版與外觀設定碼", Toast.LENGTH_SHORT).show()
+                                                            Toast.makeText(context, "已複製壓縮設定碼（QV2，雙端互通）", Toast.LENGTH_SHORT).show()
                                                         }
                                                     }
-                                                }
-                                                .padding(vertical = 8.dp)
-                                        )
-                                        Text(
-                                            text = "匯入設定碼",
-                                            color = theme.soft,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            textAlign = TextAlign.Center,
+                                                },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                                        ) {
+                                            Canvas(modifier = Modifier.size(14.dp)) {
+                                                val sw = 1.5.dp.toPx()
+                                                val c = theme.accent
+                                                drawRoundRect(
+                                                    color = c.copy(alpha = 0.55f),
+                                                    topLeft = Offset(size.width * 0.14f, size.height * 0.14f),
+                                                    size = Size(size.width * 0.52f, size.height * 0.56f),
+                                                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                                                    style = Stroke(sw)
+                                                )
+                                                drawRoundRect(
+                                                    color = c,
+                                                    topLeft = Offset(size.width * 0.34f, size.height * 0.30f),
+                                                    size = Size(size.width * 0.52f, size.height * 0.56f),
+                                                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                                                    style = Stroke(sw)
+                                                )
+                                            }
+                                            Text(
+                                                text = "複製設定碼",
+                                                color = theme.soft,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+
+                                        Row(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .clip(RoundedCornerShape(14.dp))
+                                                .height(40.dp)
+                                                .scale(importScale)
+                                                .clip(RoundedCornerShape(20.dp))
                                                 .background(theme.trackBg)
-                                                .clickable {
+                                                .clickable(interactionSource = importInter, indication = null) {
                                                     if (!isScrubbing) {
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         importInputText = ""
                                                         showImportDialog = true
                                                     }
+                                                },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                                        ) {
+                                            Canvas(modifier = Modifier.size(14.dp)) {
+                                                val sw = 1.6.dp.toPx()
+                                                val c = theme.accent
+                                                drawLine(c, Offset(size.width * 0.5f, size.height * 0.14f), Offset(size.width * 0.5f, size.height * 0.66f), sw, StrokeCap.Round)
+                                                val p = Path().apply {
+                                                    moveTo(size.width * 0.28f, size.height * 0.46f)
+                                                    lineTo(size.width * 0.50f, size.height * 0.68f)
+                                                    lineTo(size.width * 0.72f, size.height * 0.46f)
                                                 }
-                                                .padding(vertical = 8.dp)
-                                        )
+                                                drawPath(p, c, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                                                drawLine(c, Offset(size.width * 0.20f, size.height * 0.86f), Offset(size.width * 0.80f, size.height * 0.86f), sw, StrokeCap.Round)
+                                            }
+                                            Text(
+                                                text = "匯入設定碼",
+                                                color = theme.soft,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
 
                                     Text(
@@ -862,66 +918,218 @@ fun AppearancePanel(
     }
 
     if (showImportDialog) {
-        AlertDialog(
-            onDismissRequest = { showImportDialog = false },
-            containerColor = theme.surface,
-            titleContentColor = theme.soft,
-            textContentColor = theme.muted,
-            title = { Text("匯入設定碼", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
-            text = {
-                BasicTextField(
-                    value = importInputText,
-                    onValueChange = { importInputText = it },
-                    textStyle = TextStyle(
-                        color = theme.soft,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace
-                    ),
-                    cursorBrush = SolidColor(theme.accent),
-                    maxLines = 4,
-                    decorationBox = { innerTextField ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 72.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(theme.trackBg)
-                                .border(1.dp, theme.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                .padding(10.dp)
+        Dialog(onDismissRequest = { showImportDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = theme.surface.copy(alpha = 0.98f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // 標題列：圖示徽章 + 精簡說明 + 右側一鍵貼上剪貼簿按鈕
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (importInputText.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(theme.trackBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.size(16.dp)) {
+                                    val sw = 1.7.dp.toPx()
+                                    val c = theme.accent
+                                    drawLine(c, Offset(size.width * 0.5f, size.height * 0.14f), Offset(size.width * 0.5f, size.height * 0.66f), sw, StrokeCap.Round)
+                                    val p = Path().apply {
+                                        moveTo(size.width * 0.28f, size.height * 0.46f)
+                                        lineTo(size.width * 0.50f, size.height * 0.68f)
+                                        lineTo(size.width * 0.72f, size.height * 0.46f)
+                                    }
+                                    drawPath(p, c, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                                    drawLine(c, Offset(size.width * 0.20f, size.height * 0.86f), Offset(size.width * 0.80f, size.height * 0.86f), sw, StrokeCap.Round)
+                                }
+                            }
+                            Column {
                                 Text(
-                                    text = "貼上 QV1:... 備份設定碼",
-                                    color = theme.muted.copy(alpha = 0.7f),
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace
+                                    text = "匯入設定碼",
+                                    color = theme.soft,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "支援 QV2 壓縮短碼，安卓與網頁互通",
+                                    color = theme.muted,
+                                    fontSize = 11.sp
                                 )
                             }
-                            innerTextField()
+                        }
+
+                        // 一鍵從剪貼簿貼上
+                        val pasteInter = remember { MutableInteractionSource() }
+                        val pastePressed by pasteInter.collectIsPressedAsState()
+                        val pasteScale by animateFloatAsState(
+                            targetValue = if (pastePressed) 0.90f else 1f,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                            label = "pasteBtnScale"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .scale(pasteScale)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(theme.trackBg)
+                                .clickable(interactionSource = pasteInter, indication = null) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                    if (clipText.isNotBlank()) {
+                                        importInputText = clipText
+                                    } else {
+                                        Toast.makeText(context, "剪貼簿目前沒有文字", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.size(16.dp)) {
+                                val sw = 1.55.dp.toPx()
+                                val c = theme.accent
+                                // 剪貼簿外框 + 頂部夾片
+                                drawRoundRect(
+                                    color = c,
+                                    topLeft = Offset(size.width * 0.20f, size.height * 0.22f),
+                                    size = Size(size.width * 0.60f, size.height * 0.66f),
+                                    cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
+                                    style = Stroke(sw)
+                                )
+                                drawRoundRect(
+                                    color = c,
+                                    topLeft = Offset(size.width * 0.36f, size.height * 0.10f),
+                                    size = Size(size.width * 0.28f, size.height * 0.16f),
+                                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+                                )
+                            }
                         }
                     }
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val ok = onImportPreset(importInputText)
-                        showImportDialog = false
-                        Toast.makeText(
-                            context,
-                            if (ok) "已成功匯入全部排版與外觀設定" else "設定碼格式無效，請確認完整複製",
-                            Toast.LENGTH_SHORT
-                        ).show()
+
+                    // 無描邊純色塊設定碼輸入框（支援捲動長設定碼）
+                    BasicTextField(
+                        value = importInputText,
+                        onValueChange = { importInputText = it },
+                        textStyle = TextStyle(
+                            color = theme.soft,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 16.sp
+                        ),
+                        cursorBrush = SolidColor(theme.accent),
+                        maxLines = 5,
+                        decorationBox = { innerTextField ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 84.dp, max = 124.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(theme.trackBg)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                if (importInputText.isEmpty()) {
+                                    Text(
+                                        text = "貼上 QV2:... 或 QV1:... 設定碼",
+                                        color = theme.muted.copy(alpha = 0.68f),
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        }
+                    )
+
+                    // Material 3 Expressive 純圖標底部操作列（取消 × / 套用 ✓）
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val cancelInter = remember { MutableInteractionSource() }
+                        val cancelPressed by cancelInter.collectIsPressedAsState()
+                        val cancelScale by animateFloatAsState(
+                            targetValue = if (cancelPressed) 0.92f else 1f,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                            label = "impCancelScale"
+                        )
+                        val okInter = remember { MutableInteractionSource() }
+                        val okPressed by okInter.collectIsPressedAsState()
+                        val okScale by animateFloatAsState(
+                            targetValue = if (okPressed) 0.92f else 1f,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                            label = "impOkScale"
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .scale(cancelScale)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(theme.trackBg)
+                                .clickable(interactionSource = cancelInter, indication = null) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showImportDialog = false
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.size(16.dp)) {
+                                val c = lerp(theme.muted, theme.soft, 0.72f)
+                                val sw = 2.dp.toPx()
+                                drawLine(c, Offset(size.width * 0.24f, size.height * 0.24f), Offset(size.width * 0.76f, size.height * 0.76f), sw, StrokeCap.Round)
+                                drawLine(c, Offset(size.width * 0.76f, size.height * 0.24f), Offset(size.width * 0.24f, size.height * 0.76f), sw, StrokeCap.Round)
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1.35f)
+                                .height(44.dp)
+                                .scale(okScale)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(theme.accent)
+                                .clickable(interactionSource = okInter, indication = null) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val ok = onImportPreset(importInputText)
+                                    showImportDialog = false
+                                    Toast.makeText(
+                                        context,
+                                        if (ok) "已成功匯入全部排版與外觀設定" else "設定碼格式無效，請確認完整複製",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.size(18.dp)) {
+                                val p = Path().apply {
+                                    moveTo(size.width * 0.18f, size.height * 0.52f)
+                                    lineTo(size.width * 0.42f, size.height * 0.76f)
+                                    lineTo(size.width * 0.84f, size.height * 0.26f)
+                                }
+                                drawPath(
+                                    path = p,
+                                    color = OledBlack,
+                                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                )
+                            }
+                        }
                     }
-                ) {
-                    Text("套用", color = theme.accent, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImportDialog = false }) {
-                    Text("取消", color = theme.muted)
                 }
             }
-        )
+        }
     }
 }

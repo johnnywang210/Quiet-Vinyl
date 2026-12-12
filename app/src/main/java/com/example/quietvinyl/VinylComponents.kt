@@ -522,29 +522,30 @@ internal fun PanelHeaderIconButtons(
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.size(16.dp)) {
-                    val sw = 1.8.dp.toPx()
-                    val cx = size.width / 2f
-                    val cy = size.height * 0.54f
-                    val r = size.minDimension * 0.35f
+                    // 標準 Material 3 Replay 幾何比例（24x24 座標系等比縮放，實心俐落三角箭頭無重疊）
+                    val u = size.minDimension / 24f
+                    val sw = 2.2f * u
+                    val cx = 12f * u
+                    val cy = 13.5f * u
+                    val r = 6.5f * u
+                    // 從 12 點鐘順時針畫 270° 至 9 點鐘（左上方留出乾淨 90° 開口）
                     drawArc(
                         color = dockIconColor,
-                        startAngle = -85f,
-                        sweepAngle = 265f,
+                        startAngle = -90f,
+                        sweepAngle = 270f,
                         useCenter = false,
                         topLeft = Offset(cx - r, cy - r),
                         size = Size(r * 2f, r * 2f),
                         style = Stroke(width = sw, cap = StrokeCap.Round)
                     )
-                    // 俐落逆時針箭頭（精準對齊 12 點鐘弧線起點，向左指）
-                    val ax = cx - 0.4.dp.toPx()
-                    val ay = cy - r
-                    val wing = 2.5.dp.toPx()
-                    val p = Path().apply {
-                        moveTo(ax + wing, ay - wing)
-                        lineTo(ax, ay)
-                        lineTo(ax + wing, ay + wing)
+                    // 12 點鐘向左指的實心等腰三角箭頭（頂點在左、底邊貼齊弧線起點）
+                    val arrow = Path().apply {
+                        moveTo(7.4f * u, 7.0f * u)
+                        lineTo(12.2f * u, 3.2f * u)
+                        lineTo(12.2f * u, 10.8f * u)
+                        close()
                     }
-                    drawPath(p, dockIconColor, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(arrow, color = dockIconColor)
                 }
             }
         }
@@ -954,7 +955,7 @@ fun CustomizationPanel(
                         .fillMaxWidth()
                         .heightIn(max = maxBodyHeight)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     when (layoutCategory) {
                         0 -> {
@@ -1214,7 +1215,7 @@ fun CustomizationPanel(
                                 ) {
                                     if (!isScrubbing) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onUpdateTuning(tuning.copy(lyricsEnabled = !tuning.lyricsEnabled))
+                                        onUpdateTuning(tuning.withLyricsToggled(!tuning.lyricsEnabled))
                                     }
                                 }
                             }
@@ -1601,16 +1602,17 @@ internal fun ExpressiveSlider(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(32.dp)
+            .height(36.dp)
             .graphicsLayer {
                 alpha = rowAlpha
                 clip = false
             },
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(
-            modifier = Modifier.width(30.dp),
-            contentAlignment = Alignment.CenterStart
+            modifier = Modifier.width(22.dp),
+            contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.size(16.dp)) {
                 drawSliderGlyph(label, theme.soft.copy(alpha = if (isSelfScrubbing) 1f else 0.85f))
@@ -1721,18 +1723,18 @@ internal fun ExpressiveSlider(
 
         Box(
             modifier = Modifier
-                .width(50.dp)
-                .height(26.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .width(54.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .background(
                     if (isSelfScrubbing) Color.Transparent
-                    else theme.trackBg.copy(alpha = 0.55f)
+                    else theme.trackBg.copy(alpha = 0.65f)
                 )
                 .clickable(enabled = !isDragging && activeScrubId == null) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     showInputDialog = true
                 }
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 6.dp),
             contentAlignment = Alignment.CenterEnd
         ) {
             Text(

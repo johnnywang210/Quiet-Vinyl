@@ -14,9 +14,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shadow
@@ -30,12 +27,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 四層非對稱滾動同步歌詞（完全對齊網頁版 v22）：
+ * 四層非對稱滾動同步歌詞：
  * - 上一句（-1）：中 0.76x、柔和半透明
- * - 正在唱（ 0）：大 1.00x、最長最粗（最多兩行）、不透明度最高
+ * - 正在唱（ 0）：大 1.00x、最長最粗（固定預留 2 行高度，長歌詞折行時整體舞台絕不變厚或往上擠壓）
  * - 下一句（+1）：中 0.76x、柔和半透明
  * - 下下句（+2）：小 0.56x、更淡（無上上句）
- * - 以各行實際字高＋固定像素間距（lineGapDp）堆疊，放大字體時不撐開行距，且保留英文字母下緣空間不切字
  */
 @Composable
 fun SyncedLyricsOverlay(
@@ -62,11 +58,9 @@ fun SyncedLyricsOverlay(
     val singleLineHeightSp = baseFontSp * 1.42f
     val pivotX = ((alignBias + 1f) / 2f).coerceIn(0f, 1f)
 
-    // 追蹤當前主句是否自動折成兩行，動態微調四層垂直間距避免碰撞
-    var isActiveTwoLine by remember(lyrics, activeIndex) { mutableStateOf(false) }
-
+    // 主句固定預留完整兩行高度，單行時居中顯示、折成兩行時不撐高容器、不擠壓上方歌名或唱片
     val hPrev = baseFontSp * 1.24f * 0.76f
-    val hCurr = baseFontSp * (if (isActiveTwoLine) 2.58f else 1.28f)
+    val hCurr = baseFontSp * 2.58f
     val hNext = baseFontSp * 1.24f * 0.76f
     val hNext2 = baseFontSp * 1.24f * 0.56f
     val gapBottom = gap * 0.85f
@@ -171,11 +165,6 @@ fun SyncedLyricsOverlay(
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = textAlign,
                                 style = TextStyle(shadow = textShadow),
-                                onTextLayout = { layoutResult ->
-                                    if (isActive) {
-                                        isActiveTwoLine = layoutResult.lineCount > 1
-                                    }
-                                },
                                 modifier = Modifier.padding(vertical = 2.dp)
                             )
                         }

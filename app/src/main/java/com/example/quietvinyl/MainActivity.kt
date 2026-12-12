@@ -82,6 +82,10 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.random.Random
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 
 private const val WAITING_TITLE = "等待播放中"
 private const val WAITING_SUBTITLE = "請在背景開啟音樂播放"
@@ -745,9 +749,24 @@ fun QuietVinylApp(
         val shiftX by animateDpAsState(shiftXTarget, tween(2000), label = "shiftX")
         val shiftY by animateDpAsState(shiftYTarget, tween(2000), label = "shiftY")
 
+        var isLyricsTransitioning by remember { mutableStateOf(false) }
+        var lastLyricsEnabledState by remember(profileKey, tuning.zoomAnchor) { mutableStateOf(tuning.lyricsEnabled) }
+        LaunchedEffect(tuning.lyricsEnabled) {
+            if (tuning.lyricsEnabled != lastLyricsEnabledState) {
+                lastLyricsEnabledState = tuning.lyricsEnabled
+                isLyricsTransitioning = true
+                delay(780L)
+                isLyricsTransitioning = false
+            }
+        }
+
         val layoutDpSpring = spring<Dp>(
             dampingRatio = if (showCustomPanel) Spring.DampingRatioNoBouncy else Spring.DampingRatioLowBouncy,
             stiffness = if (showCustomPanel) Spring.StiffnessHigh else Spring.StiffnessLow
+        )
+        val lyricsShiftDpSpring = spring<Dp>(
+            dampingRatio = if (isLyricsTransitioning) 0.60f else if (showCustomPanel) Spring.DampingRatioNoBouncy else Spring.DampingRatioLowBouncy,
+            stiffness = if (isLyricsTransitioning) 250f else if (showCustomPanel) Spring.StiffnessHigh else Spring.StiffnessLow
         )
         val layoutFloatSpring = spring<Float>(
             dampingRatio = if (showCustomPanel) Spring.DampingRatioNoBouncy else Spring.DampingRatioLowBouncy,
@@ -967,19 +986,19 @@ fun QuietVinylApp(
         val rawControlsBottom by animateDpAsState(
             targetValue = (baseControlsBottom + tuning.controlsOffsetY.dp)
                 .coerceIn(0.dp, (maxHeight - 52.dp).coerceAtLeast(0.dp)),
-            animationSpec = layoutDpSpring,
+            animationSpec = lyricsShiftDpSpring,
             label = "ctrlBottom"
         )
         val rawSeekBarBottom by animateDpAsState(
             targetValue = (baseSeekBarBottom + tuning.seekOffsetY.dp)
                 .coerceIn(0.dp, (maxHeight - 26.dp).coerceAtLeast(0.dp)),
-            animationSpec = layoutDpSpring,
+            animationSpec = lyricsShiftDpSpring,
             label = "seekBottom"
         )
         val rawTitleBottom by animateDpAsState(
             targetValue = (baseTitleBottom + tuning.titleOffsetY.dp)
                 .coerceIn(4.dp, (maxHeight - 54.dp).coerceAtLeast(4.dp)),
-            animationSpec = layoutDpSpring,
+            animationSpec = lyricsShiftDpSpring,
             label = "titleBottom"
         )
         val rawLyricsBottom by animateDpAsState(
@@ -1586,30 +1605,61 @@ fun QuietVinylApp(
             }
         }
 
-        if (tuning.lyricsEnabled && activeLyrics != null && !isSwitchingTrack) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .offset(x = shiftX + animatedLyricsOffsetX, y = shiftY)
-                    .padding(start = contentStartPadding, end = contentEndPadding)
-                    .padding(bottom = targetLyricsBottom)
-                    .graphicsLayer { clip = false },
-                contentAlignment = BiasAlignment(horizontalBias = alignBias, verticalBias = 1f)
-            ) {
-                SyncedLyricsOverlay(
-                    lyrics = activeLyrics,
-                    activeIndex = activeLyricIndex,
-                    scale = animatedLyricsScale,
-                    baseAlpha = animatedLyricsAlpha,
-                    lineGapDp = tuning.lyricsLineGap,
-                    fontWeightValue = tuning.lyricsWeight,
-                    alignBias = alignBias,
-                    textAlign = textAlign,
-                    theme = theme,
-                    textShadow = textShadow,
-                    modifier = Modifier.widthIn(max = targetLyricsMaxWidth)
-                )
+        var lastRenderedLyrics by remember { mutableStateOf<LyricsData?>(null) }
+        if (activeLyrics != null) {
+            lastRenderedLyrics = activeLyrics
+        }
+        val showLyricsLayer = tuning.lyricsEnabled && activeLyrics != null && !isSwitchingTrack
+        AnimatedVisibility(
+            visible = showLyricsLayer,
+            enter = fadeIn(tween(240)) +
+                slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.64f, stiffness = 260f),
+                    initialOffsetY = { (it * 0.22f).toInt() }
+                ) +
+                scaleIn(
+                    initialScale = 0.94f,
+                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 260f)
+                ),
+            exit = fadeOut(tween(180)) +
+                slideOutVertically(
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 320f),
+                    targetOffsetY = { (it * 0.18f).toInt() }
+                ) +
+                scaleOut(
+                    targetScale = 0.95f,
+                    animationSpec = tween(180)
+                ),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .offset(x = shiftX + animatedLyricsOffsetX, y = shiftY)
+                .padding(start = contentStartPadding, end = contentEndPadding)
+                .padding(bottom = targetLyricsBottom)
+                .graphicsLayer { clip = false }
+        ) {
+            val renderLyrics = activeLyrics ?: lastRenderedLyrics
+            if (renderLyrics != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { clip = false },
+                    contentAlignment = BiasAlignment(horizontalBias = alignBias, verticalBias = 1f)
+                ) {
+                    SyncedLyricsOverlay(
+                        lyrics = renderLyrics,
+                        activeIndex = activeLyricIndex.coerceIn(0, (renderLyrics.lines.lastIndex).coerceAtLeast(0)),
+                        scale = animatedLyricsScale,
+                        baseAlpha = animatedLyricsAlpha,
+                        lineGapDp = tuning.lyricsLineGap,
+                        fontWeightValue = tuning.lyricsWeight,
+                        alignBias = alignBias,
+                        textAlign = textAlign,
+                        theme = theme,
+                        textShadow = textShadow,
+                        modifier = Modifier.widthIn(max = targetLyricsMaxWidth)
+                    )
+                }
             }
         }
 
@@ -1828,8 +1878,9 @@ fun QuietVinylApp(
                     if (!isZoomedMode) isZoomedMode = true
                 },
                 onUpdateTuning = { newTuning ->
-                    layoutTunings = layoutTunings + (profileKey to newTuning)
-                    LayoutStorage.save(prefs, profileKey, newTuning)
+                    val synced = newTuning.syncActiveOffsetsToLyricsSlot()
+                    layoutTunings = layoutTunings + (profileKey to synced)
+                    LayoutStorage.save(prefs, profileKey, synced)
                 },
                 onResetCategory = { category ->
                     val updated = LayoutStorage.resetCategory(
