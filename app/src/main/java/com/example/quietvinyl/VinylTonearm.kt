@@ -19,6 +19,12 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import kotlin.math.abs
 
 /**
  * 計算觸控點是否落在唱臂（軸心到唱頭針尖的線段範圍內），供主畫布統一分流長按與拖曳手勢
@@ -109,7 +115,8 @@ fun VinylTonearmOverlay(
     isEditing: Boolean,
     theme: VinylThemeColors,
     alpha: Float,
-    isDraggingArm: Boolean = false
+    isDraggingArm: Boolean = false,
+    onTonearmLanded: (() -> Unit)? = null
 ) {
     val animatedAnchorDeg by animateFloatAsState(
         targetValue = anchorAngleDeg,
@@ -140,6 +147,19 @@ fun VinylTonearmOverlay(
         ),
         label = "tonearmSwing"
     )
+
+    val latestOnLanded by rememberUpdatedState(onTonearmLanded)
+    var wasLanded by remember { mutableStateOf(isEngaged) }
+    LaunchedEffect(isEngaged, isDraggingArm, animatedSwingOffset) {
+        if (isEngaged && !isDraggingArm) {
+            if (!wasLanded && abs(animatedSwingOffset - targetSwingOffset) < 3.5f) {
+                wasLanded = true
+                latestOnLanded?.invoke()
+            }
+        } else if (!isEngaged && animatedSwingOffset > 78f) {
+            wasLanded = false
+        }
+    }
 
     val radius = (discSizePx / 2f).coerceAtLeast(1f)
     val anchorRad = animatedAnchorDeg * (PI.toFloat() / 180f)

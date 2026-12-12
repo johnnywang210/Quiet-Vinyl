@@ -266,6 +266,7 @@ enum class DeadWaxMode(val id: String, val label: String) {
 
 data class DiscStyleConfig(
     val sheenBreath: Boolean = true,
+    val translucentVinyl: Boolean = false,
     val deadWaxArc: Boolean = true,
     val deadWaxMode: String = DeadWaxMode.NONE.id,
     val deadWaxCustom: String = "QUIET VINYL"
@@ -274,6 +275,7 @@ data class DiscStyleConfig(
 object DiscStyleStorage {
     fun load(prefs: SharedPreferences): DiscStyleConfig = DiscStyleConfig(
         sheenBreath = prefs.getBoolean("disc_sheen_breath", true),
+        translucentVinyl = prefs.getBoolean("disc_translucent_vinyl", false),
         deadWaxArc = prefs.getBoolean("disc_deadwax_arc", true),
         deadWaxMode = prefs.getString("disc_deadwax_mode", DeadWaxMode.NONE.id) ?: DeadWaxMode.NONE.id,
         deadWaxCustom = prefs.getString("disc_deadwax_custom", "QUIET VINYL") ?: "QUIET VINYL"
@@ -282,6 +284,7 @@ object DiscStyleStorage {
     fun save(prefs: SharedPreferences, config: DiscStyleConfig) {
         prefs.edit()
             .putBoolean("disc_sheen_breath", config.sheenBreath)
+            .putBoolean("disc_translucent_vinyl", config.translucentVinyl)
             .putBoolean("disc_deadwax_arc", config.deadWaxArc)
             .putString("disc_deadwax_mode", config.deadWaxMode)
             .putString("disc_deadwax_custom", config.deadWaxCustom)
@@ -301,14 +304,18 @@ object DiscStyleStorage {
 data class GestureConfig(
     val discScrubEnabled: Boolean = true,
     val tonearmScrubEnabled: Boolean = true,
-    val discScrubSecPerRev: Int = 30
+    val discScrubSecPerRev: Int = 30,
+    val hapticsEnabled: Boolean = true,
+    val hapticStrength: Int = 40
 )
 
 object GestureStorage {
     fun load(prefs: SharedPreferences): GestureConfig = GestureConfig(
         discScrubEnabled = prefs.getBoolean("gesture_disc_scrub", true),
         tonearmScrubEnabled = prefs.getBoolean("gesture_tonearm_scrub", true),
-        discScrubSecPerRev = prefs.getInt("gesture_disc_sec_per_rev", 30).coerceIn(10, 60)
+        discScrubSecPerRev = prefs.getInt("gesture_disc_sec_per_rev", 30).coerceIn(10, 60),
+        hapticsEnabled = prefs.getBoolean("gesture_haptics_enabled", true),
+        hapticStrength = prefs.getInt("gesture_haptic_strength", 40).coerceIn(10, 100)
     )
 
     fun save(prefs: SharedPreferences, config: GestureConfig) {
@@ -316,6 +323,8 @@ object GestureStorage {
             .putBoolean("gesture_disc_scrub", config.discScrubEnabled)
             .putBoolean("gesture_tonearm_scrub", config.tonearmScrubEnabled)
             .putInt("gesture_disc_sec_per_rev", config.discScrubSecPerRev.coerceIn(10, 60))
+            .putBoolean("gesture_haptics_enabled", config.hapticsEnabled)
+            .putInt("gesture_haptic_strength", config.hapticStrength.coerceIn(10, 100))
             .apply()
     }
 

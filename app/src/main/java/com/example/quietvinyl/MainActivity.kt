@@ -639,15 +639,36 @@ fun QuietVinylApp(
         label = "bgIdleDim"
     )
 
-    // 6. 黑膠旋轉（搓唱片時暫停自動轉動，交給手指 1:1 控制）
-    val rotation = remember { Animatable(0f) }
-    LaunchedEffect(effectiveIsPlaying, canvasScrubMode) {
-        while (effectiveIsPlaying && canvasScrubMode != "disc") {
-            rotation.animateTo(
-                targetValue = rotation.value + 360f,
-                animationSpec = tween(durationMillis = 26_000, easing = LinearEasing)
-            )
-            rotation.snapTo(rotation.value % 360f)
+    // 6. 黑膠旋轉（含物理慣性啟停：加速啟動 ~0.5s、煞停滑行 ~0.7s；搓唱片時交由手指 1:1 控制）
+    var rotationDeg by remember { mutableFloatStateOf(0f) }
+    var spinSpeedDegPerSec by remember { mutableFloatStateOf(0f) }
+    var hasUserInteracted by remember { mutableStateOf(false) }
+    val latestPlayingForSpin by rememberUpdatedState(effectiveIsPlaying)
+    val latestScrubForSpin by rememberUpdatedState(canvasScrubMode)
+
+    LaunchedEffect(Unit) {
+        val fullSpinDegPerSec = 360f / 26f
+        var lastFrameNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (lastFrameNanos != 0L) {
+                    val dt = ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                    if (latestScrubForSpin == "disc") {
+                        spinSpeedDegPerSec = 0f
+                    } else {
+                        val targetSpin = if (latestPlayingForSpin) fullSpinDegPerSec else 0f
+                        val inertiaRate = if (targetSpin > spinSpeedDegPerSec) 5.6f else 3.8f
+                        spinSpeedDegPerSec += (targetSpin - spinSpeedDegPerSec) * (dt * inertiaRate).coerceAtMost(1f)
+                        if (targetSpin == 0f && spinSpeedDegPerSec < 0.08f) {
+                            spinSpeedDegPerSec = 0f
+                        }
+                        if (spinSpeedDegPerSec > 0.001f) {
+                            rotationDeg = (rotationDeg + spinSpeedDegPerSec * dt) % 360f
+                        }
+                    }
+                }
+                lastFrameNanos = frameNanos
+            }
         }
     }
 
@@ -671,6 +692,7 @@ fun QuietVinylApp(
                 awaitPointerEventScope {
                     while (true) {
                         awaitPointerEvent(PointerEventPass.Initial)
+                        hasUserInteracted = true
                         lastTouchTime = System.currentTimeMillis()
                     }
                 }
@@ -1224,6 +1246,8 @@ fun QuietVinylApp(
                         var longPressFired = false
                         var dragMode: String? = null
                         var lastScrubAngle = 0f
+                        var lastScrubBucket = -1
+                        var lastHapticElapsed = 0L
 
                         val longPressJob = scope.launch {
                             delay(380L)
@@ -1252,12 +1276,16 @@ fun QuietVinylApp(
                                 if (!change.pressed) {
                                     longPressJob.cancel()
                                     if (dragMode != null) {
+                                        val endedMode = dragMode
                                         val finalRatio = dragProgressRatio
                                         dragMode = null
                                         canvasScrubMode = null
                                         isDraggingSeek = false
                                         committed = true
                                         lastScrubEndElapsed = SystemClock.elapsedRealtime()
+                                        if (endedMode == "tonearm") {
+                                            triggerCustomHaptic(context, latestGestureConfig, 24L)
+                                        }
                                         latestCommitSeek(finalRatio)
                                     } else if (!longPressFired && downHitDisc && !downHitArm && !latestAnyPanelOpen) {
                                         val now = SystemClock.elapsedRealtime()
@@ -1314,7 +1342,9 @@ fun QuietVinylApp(
                                             anchorAngleDeg = latestTonearmAngle
                                         )
                                         dragProgressRatio = initRatio ?: latestProgress
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        lastScrubBucket = (dragProgressRatio * 20f).toInt()
+                                        lastHapticElapsed = SystemClock.elapsedRealtime()
+                                        triggerCustomHaptic(context, latestGestureConfig, 18L)
                                         change.consume()
                                     } else if (downHitDisc && latestGestureConfig.discScrubEnabled) {
                                         dragMode = "disc"
@@ -1323,7 +1353,9 @@ fun QuietVinylApp(
                                         isDraggingSeek = true
                                         dragProgressRatio = latestProgress
                                         lastScrubAngle = atan2(change.position.y - cy, change.position.x - cx)
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        lastScrubBucket = ((dragProgressRatio * latestDurationMs.coerceAtLeast(1L)) / 5000f).toInt()
+                                        lastHapticElapsed = SystemClock.elapsedRealtime()
+                                        triggerCustomHaptic(context, latestGestureConfig, 18L)
                                         change.consume()
                                     }
                                 } else {
@@ -1337,7 +1369,16 @@ fun QuietVinylApp(
                                             discCenterY = cy,
                                             discSizePx = dSize,
                                             anchorAngleDeg = latestTonearmAngle
-                                        )?.let { dragProgressRatio = it }
+                                        )?.let { ratio ->
+                                            dragProgressRatio = ratio
+                                            val bucket = (ratio * 20f).toInt()
+                                            val nowMs = SystemClock.elapsedRealtime()
+                                            if (bucket != lastScrubBucket && nowMs - lastHapticElapsed >= 65L) {
+                                                lastScrubBucket = bucket
+                                                lastHapticElapsed = nowMs
+                                                triggerCustomHaptic(context, latestGestureConfig, 14L)
+                                            }
+                                        }
                                     } else if (dragMode == "disc") {
                                         val dist = hypot(change.position.x - cx, change.position.y - cy)
                                         if (dist >= minScrubRadiusPx) {
@@ -1348,9 +1389,7 @@ fun QuietVinylApp(
                                             lastScrubAngle = ang
 
                                             val dDeg = dRad * (180f / PI.toFloat())
-                                            scope.launch {
-                                                rotation.snapTo((rotation.value + dDeg + 360f) % 360f)
-                                            }
+                                            rotationDeg = (rotationDeg + dDeg + 360f) % 360f
 
                                             val secPerRev = latestGestureConfig.discScrubSecPerRev.coerceIn(10, 60)
                                             val deltaMs = (dRad / (PI * 2.0).toFloat()) * (secPerRev * 1000f)
@@ -1358,6 +1397,13 @@ fun QuietVinylApp(
                                                     dragProgressRatio +
                                                             deltaMs / latestDurationMs.coerceAtLeast(1L).toFloat()
                                                     ).coerceIn(0f, 1f)
+                                            val bucket = ((dragProgressRatio * latestDurationMs.coerceAtLeast(1L)) / 5000f).toInt()
+                                            val nowMs = SystemClock.elapsedRealtime()
+                                            if (bucket != lastScrubBucket && nowMs - lastHapticElapsed >= 55L) {
+                                                lastScrubBucket = bucket
+                                                lastHapticElapsed = nowMs
+                                                triggerCustomHaptic(context, latestGestureConfig, 15L)
+                                            }
                                         }
                                     }
                                 }
@@ -1378,7 +1424,7 @@ fun QuietVinylApp(
                     VinylDiscVisual(
                         albumArt = outgoing.albumArt,
                         discSize = animatedDiscSize,
-                        rotationProvider = { rotation.value },
+                        rotationProvider = { rotationDeg },
                         theme = theme,
                         alpha = 1f,
                         scale = outgoingScale.value,
@@ -1394,7 +1440,7 @@ fun QuietVinylApp(
                     VinylDiscVisual(
                         albumArt = currentSnapshot.albumArt,
                         discSize = animatedDiscSize,
-                        rotationProvider = { rotation.value },
+                        rotationProvider = { rotationDeg },
                         theme = theme,
                         alpha = 1f,
                         scale = incomingScale,
@@ -1421,7 +1467,12 @@ fun QuietVinylApp(
                 isEditing = showCustomPanel,
                 theme = theme,
                 alpha = 1f,
-                isDraggingArm = canvasScrubMode == "tonearm"
+                isDraggingArm = canvasScrubMode == "tonearm",
+                onTonearmLanded = {
+                    if (hasUserInteracted) {
+                        triggerCustomHaptic(context, gestureConfig, 22L)
+                    }
+                }
             )
         }
 
@@ -1508,7 +1559,15 @@ fun QuietVinylApp(
         // ============================================================
         // 圖層 2.5：四層非對稱滾動同步歌詞（中大中小、獨立間距與粗細）
         // ============================================================
-        val activeLyrics = lyricsData ?: if (showCustomPanel) LyricsRepository.PREVIEW_LYRICS else null
+        val previewLyricsData = remember(context) {
+            val verName = try {
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.13.00"
+            } catch (_: Exception) {
+                "0.13.00"
+            }
+            LyricsRepository.previewLyrics(verName)
+        }
+        val activeLyrics = lyricsData ?: if (showCustomPanel) previewLyricsData else null
         val displayPositionMs = if (isDraggingSeek) {
             (dragProgressRatio * trackState.durationMs).toLong()
         } else {
@@ -1855,6 +1914,33 @@ fun QuietVinylApp(
                 onTogglePureView = { enabled ->
                     pureViewEnabled = enabled
                     PureViewStorage.save(prefs, enabled)
+                },
+                discStyle = discStyle,
+                onUpdateDiscStyle = { newStyle ->
+                    discStyle = newStyle
+                    DiscStyleStorage.save(prefs, newStyle)
+                },
+                onResetDiscStyle = {
+                    discStyle = DiscStyleStorage.reset(prefs)
+                },
+                onExportPreset = {
+                    PresetBackupManager.exportCode(prefs)
+                },
+                onImportPreset = { code ->
+                    val ok = PresetBackupManager.importCode(prefs, code)
+                    if (ok) {
+                        layoutTunings = LayoutStorage.loadAll(prefs)
+                        discStyle = DiscStyleStorage.load(prefs)
+                        gestureConfig = GestureStorage.load(prefs)
+                        bgConfig = BackgroundStorage.load(prefs)
+                        burnInConfig = BurnInStorage.load(prefs)
+                        selectedThemeId = prefs.getString("theme_id", "ocean") ?: "ocean"
+                        pureViewEnabled = PureViewStorage.load(prefs)
+                        hdArtEnabled = prefs.getBoolean("hd_art_enabled", false)
+                        VinylWidgetProvider.syncFromSystem(context, forceRender = true)
+                        TurntableWidgetProvider.syncFromSystem(context, forceRender = true)
+                    }
+                    ok
                 }
             )
         }

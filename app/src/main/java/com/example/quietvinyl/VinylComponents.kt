@@ -83,6 +83,9 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import android.os.SystemClock
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.platform.LocalContext
 
 internal val GentleEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
@@ -192,7 +195,9 @@ fun VinylDiscVisual(
         val rotDeg = rotationProvider()
         val rotRad = rotDeg * (PI.toFloat() / 180f)
 
-        // 1. 原生高斯模糊柔影（僅在開啟專輯背景時繪製）
+        val isTranslucent = discStyle.translucentVinyl
+
+        // 1. 原生高斯模糊柔影（半透明彩膠時改用較通透陰影，避免背後發灰）
         if (showSoftShadow) {
             val blurPx = (diameter * 0.085f).coerceIn(14.dp.toPx(), 42.dp.toPx())
             if (abs(blurPx - shadowCache.lastBlurPx) > 0.5f) {
@@ -200,7 +205,7 @@ fun VinylDiscVisual(
                 shadowCache.filter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
             }
             val offsetY = (diameter * 0.025f).coerceIn(4.dp.toPx(), 11.dp.toPx())
-            discShadowPaint.color = OledBlack.copy(alpha = 0.42f * dimFactor).toArgb()
+            discShadowPaint.color = OledBlack.copy(alpha = (if (isTranslucent) 0.28f else 0.42f) * dimFactor).toArgb()
             discShadowPaint.maskFilter = shadowCache.filter
             drawIntoCanvas { canvas ->
                 canvas.nativeCanvas.drawCircle(
@@ -212,16 +217,29 @@ fun VinylDiscVisual(
             }
         }
 
-        // 2. 不透明黑膠底盤漸層
+        // 2. 黑膠底盤漸層（支援半透明彩膠質感，讓後方專輯毛玻璃色光微透溝槽）
+        val discStops = if (isTranslucent) {
+            val tintCore = lerp(theme.discLight, theme.accent, 0.28f)
+            val tintMid = lerp(theme.discMid, theme.accent, 0.18f)
+            arrayOf(
+                0.00f to theme.discDark.copy(alpha = 0.82f),
+                0.54f to tintMid.copy(alpha = 0.68f),
+                0.74f to tintCore.copy(alpha = 0.56f),
+                0.90f to tintMid.copy(alpha = 0.68f),
+                1.00f to theme.discDark.copy(alpha = 0.80f)
+            )
+        } else {
+            arrayOf(
+                0.00f to theme.discDark,
+                0.56f to theme.discMid,
+                0.74f to theme.discLight,
+                0.88f to theme.discMid,
+                1.00f to theme.discDark
+            )
+        }
         drawCircle(
             brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.00f to theme.discDark,
-                    0.56f to theme.discMid,
-                    0.74f to theme.discLight,
-                    0.88f to theme.discMid,
-                    1.00f to theme.discDark
-                ),
+                colorStops = discStops,
                 center = center,
                 radius = radius
             ),
@@ -236,7 +254,7 @@ fun VinylDiscVisual(
         } else {
             0f
         }
-        val breathGain = if (useBreath) (1f + 0.14f * cos(rotRad)) else 1f
+        val breathGain = (if (useBreath) (1f + 0.14f * cos(rotRad)) else 1f) * (if (isTranslucent) 1.28f else 1f)
         rotate(degrees = breathDeg, pivot = center) {
             drawCircle(
                 brush = Brush.sweepGradient(
@@ -256,17 +274,25 @@ fun VinylDiscVisual(
             )
         }
 
-        // 4. 外框高光與細緻溝槽紋理
+        // 4. 外框高光與細緻溝槽紋理（彩膠模式強化邊緣雙層折射環）
         drawCircle(
-            color = theme.accent.copy(alpha = 0.30f),
+            color = theme.accent.copy(alpha = if (isTranslucent) 0.44f else 0.30f),
             radius = (radius - 0.6.dp.toPx()).coerceAtLeast(1f),
             center = center,
-            style = Stroke(width = 1.2.dp.toPx())
+            style = Stroke(width = (if (isTranslucent) 1.5f else 1.2f).dp.toPx())
         )
+        if (isTranslucent) {
+            drawCircle(
+                color = theme.soft.copy(alpha = 0.16f),
+                radius = (radius - 2.4.dp.toPx()).coerceAtLeast(1f),
+                center = center,
+                style = Stroke(width = 0.8.dp.toPx())
+            )
+        }
 
         listOf(0.93f, 0.87f, 0.81f, 0.75f, 0.69f, 0.63f).forEach { factor ->
             drawCircle(
-                color = theme.accent.copy(alpha = 0.11f),
+                color = theme.accent.copy(alpha = if (isTranslucent) 0.16f else 0.11f),
                 radius = radius * factor,
                 center = center,
                 style = Stroke(width = 1.4f)
@@ -587,7 +613,7 @@ internal fun RowScope.ExpressiveIconTab(
     }
 }
 
-private fun DrawScope.drawDiscGlyph(color: Color) {
+internal fun DrawScope.drawDiscGlyph(color: Color) {
     val c = Offset(size.width / 2f, size.height / 2f)
     drawCircle(color = color, radius = size.minDimension * 0.31f, center = c, style = Stroke(width = size.minDimension * 0.175f))
     drawCircle(color = color, radius = size.minDimension * 0.095f, center = c)
@@ -690,6 +716,7 @@ fun CustomizationPanel(
     seekAllowed: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var layoutCategory by remember { mutableIntStateOf(0) } // 0=唱片, 1=唱臂, 2=歌名, 3=按鍵/進度, 4=歌詞, 5=互動
     var dockAtTop by remember { mutableStateOf(false) }
@@ -787,63 +814,67 @@ fun CustomizationPanel(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Material 3 Expressive 形變純圖標分頁列
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .graphicsLayer { alpha = chromeAlpha },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    ExpressiveIconTab(layoutCategory == 0, theme, {
-                        if (!isScrubbing) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            layoutCategory = 0
-                        }
-                    }) { drawDiscGlyph(it) }
-
-                    ExpressiveIconTab(layoutCategory == 1, theme, {
-                        if (!isScrubbing) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            layoutCategory = 1
-                        }
-                    }) { drawTonearmGlyph(it) }
-
-                    ExpressiveIconTab(layoutCategory == 2, theme, {
-                        if (!isScrubbing) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            layoutCategory = 2
-                        }
-                    }) { drawTitleGlyph(it) }
-
-                    ExpressiveIconTab(layoutCategory == 3, theme, {
-                        if (!isScrubbing) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            layoutCategory = 3
-                        }
-                    }) { drawControlsGlyph(it, seekOnly = controlsHidden) }
-
-                    ExpressiveIconTab(layoutCategory == 4, theme, {
-                        if (!isScrubbing) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            layoutCategory = 4
-                        }
-                    }) { drawLyricsGlyph(it) }
-
-                    if (seekAllowed) {
-                        ExpressiveIconTab(layoutCategory == 5, theme, {
+                val renderTabBar: @Composable () -> Unit = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .graphicsLayer { alpha = chromeAlpha },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        ExpressiveIconTab(layoutCategory == 0, theme, {
                             if (!isScrubbing) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                layoutCategory = 5
+                                layoutCategory = 0
                             }
-                        }) { drawGestureGlyph(it) }
+                        }) { drawDiscGlyph(it) }
+
+                        ExpressiveIconTab(layoutCategory == 1, theme, {
+                            if (!isScrubbing) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                layoutCategory = 1
+                            }
+                        }) { drawTonearmGlyph(it) }
+
+                        ExpressiveIconTab(layoutCategory == 2, theme, {
+                            if (!isScrubbing) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                layoutCategory = 2
+                            }
+                        }) { drawTitleGlyph(it) }
+
+                        ExpressiveIconTab(layoutCategory == 3, theme, {
+                            if (!isScrubbing) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                layoutCategory = 3
+                            }
+                        }) { drawControlsGlyph(it, seekOnly = controlsHidden) }
+
+                        ExpressiveIconTab(layoutCategory == 4, theme, {
+                            if (!isScrubbing) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                layoutCategory = 4
+                            }
+                        }) { drawLyricsGlyph(it) }
+
+                        if (seekAllowed) {
+                            ExpressiveIconTab(layoutCategory == 5, theme, {
+                                if (!isScrubbing) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    layoutCategory = 5
+                                }
+                            }) { drawGestureGlyph(it) }
+                        }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
+
+                if (dockAtTop) {
+                    renderTabBar()
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
 
                 // 可捲動內容區（保留微幅陰影餘裕，避免拖曳時數值柔影被切線截斷）
                 val maxBodyHeight = (screenHeightDp * 0.54f).coerceIn(180f, 440f).dp
@@ -933,96 +964,7 @@ fun CustomizationPanel(
                                 onValueChange = { onUpdateTuning(tuning.copy(discOffsetY = it)) }
                             )
 
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer { alpha = chromeAlpha },
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Spacer(modifier = Modifier.height(2.dp))
-                                PanelToggleRow(
-                                    label = "對角光效微幅呼吸",
-                                    checked = discStyle.sheenBreath,
-                                    theme = theme
-                                ) {
-                                    if (!isScrubbing) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onUpdateDiscStyle(discStyle.copy(sheenBreath = !discStyle.sheenBreath))
-                                    }
-                                }
-                                PanelToggleRow(
-                                    label = "空白蠟區收尾弧線",
-                                    checked = discStyle.deadWaxArc,
-                                    theme = theme
-                                ) {
-                                    if (!isScrubbing) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onUpdateDiscStyle(discStyle.copy(deadWaxArc = !discStyle.deadWaxArc))
-                                    }
-                                }
-                                Text(
-                                    text = "空白蠟區刻字",
-                                    color = theme.soft.copy(alpha = 0.9f),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    DeadWaxMode.entries.forEach { mode ->
-                                        ExpressiveChip(
-                                            text = mode.label,
-                                            selected = discStyle.deadWaxMode == mode.id,
-                                            theme = theme,
-                                            horizontalPadding = 6.dp,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = {
-                                                if (!isScrubbing) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    onUpdateDiscStyle(discStyle.copy(deadWaxMode = mode.id))
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
-                                if (discStyle.deadWaxMode == DeadWaxMode.CUSTOM.id) {
-                                    BasicTextField(
-                                        value = discStyle.deadWaxCustom,
-                                        onValueChange = { next ->
-                                            onUpdateDiscStyle(discStyle.copy(deadWaxCustom = next.take(28)))
-                                        },
-                                        singleLine = true,
-                                        textStyle = TextStyle(
-                                            color = theme.soft,
-                                            fontSize = 12.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            letterSpacing = 0.8.sp
-                                        ),
-                                        cursorBrush = SolidColor(theme.accent),
-                                        decorationBox = { innerTextField ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(theme.trackBg)
-                                                    .border(1.dp, theme.accent.copy(alpha = 0.32f), RoundedCornerShape(14.dp))
-                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                                            ) {
-                                                if (discStyle.deadWaxCustom.isEmpty()) {
-                                                    Text(
-                                                        text = "輸入刻字內容（如 QUIET VINYL）",
-                                                        color = theme.muted.copy(alpha = 0.7f),
-                                                        fontSize = 12.sp,
-                                                        fontFamily = FontFamily.Monospace
-                                                    )
-                                                }
-                                                innerTextField()
-                                            }
-                                        }
-                                    )
-                                }
-                            }
+
                         }
 
                         1 -> {
@@ -1308,13 +1250,52 @@ fun CustomizationPanel(
                                         onUpdateGesture(gestureConfig.copy(tonearmScrubEnabled = !gestureConfig.tonearmScrubEnabled))
                                     }
                                 }
-                                Text(
-                                    text = "在唱片畫圓滑動可快轉／倒帶，抓著唱臂內外滑動可直接落針跳轉；皆於放手時送出進度，不影響長按放大與唱臂設定",
-                                    color = theme.muted,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.5.sp
+                                PanelToggleRow(
+                                    label = "落針與搓碟微觸覺回饋",
+                                    checked = gestureConfig.hapticsEnabled,
+                                    theme = theme
+                                ) {
+                                    if (!isScrubbing) {
+                                        val nextCfg = gestureConfig.copy(hapticsEnabled = !gestureConfig.hapticsEnabled)
+                                        onUpdateGesture(nextCfg)
+                                        if (nextCfg.hapticsEnabled) {
+                                            triggerCustomHaptic(context, nextCfg, 20L)
+                                        }
+                                    }
+                                }
+                            }
+                            if (gestureConfig.hapticsEnabled) {
+                                var lastHapticPreviewMs by remember { mutableLongStateOf(0L) }
+                                ExpressiveSlider(
+                                    label = "震度",
+                                    value = gestureConfig.hapticStrength.toFloat(),
+                                    range = 10f..100f,
+                                    valueText = "${gestureConfig.hapticStrength}%",
+                                    theme = theme,
+                                    activeScrubId = activeScrubId,
+                                    hiddenAlpha = chromeAlpha,
+                                    onScrubStateChange = { dragging ->
+                                        activeScrubId = if (dragging) "震度" else if (activeScrubId == "震度") null else activeScrubId
+                                    },
+                                    onValueChange = { raw ->
+                                        val nextVal = raw.roundToInt().coerceIn(10, 100)
+                                        val nextCfg = gestureConfig.copy(hapticStrength = nextVal)
+                                        onUpdateGesture(nextCfg)
+                                        val nowMs = SystemClock.elapsedRealtime()
+                                        if (nowMs - lastHapticPreviewMs >= 180L) {
+                                            lastHapticPreviewMs = nowMs
+                                            triggerCustomHaptic(context, nextCfg, 18L)
+                                        }
+                                    }
                                 )
                             }
+                            Text(
+                                text = "在唱片畫圓滑動可快轉／倒帶，抓著唱臂內外滑動可直接落針跳轉；皆於放手時送出進度，不影響長按放大與唱臂設定",
+                                color = theme.muted,
+                                fontSize = 11.sp,
+                                lineHeight = 15.5.sp,
+                                modifier = Modifier.graphicsLayer { alpha = chromeAlpha }
+                            )
                         }
                     }
                 }
@@ -1327,7 +1308,7 @@ fun CustomizationPanel(
                     horizontalArrangement = Arrangement.End
                 ) {
                     val resetLabel = when (layoutCategory) {
-                        0 -> "重置唱片設定"
+                        0 -> "重置唱片位置"
                         1 -> "重置唱臂設定"
                         2 -> "重置歌名設定"
                         3 -> if (controlsHidden) "重置進度條" else "重置按鍵與進度條"
@@ -1346,10 +1327,7 @@ fun CustomizationPanel(
                                 if (!isScrubbing) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     when (layoutCategory) {
-                                        0 -> {
-                                            onResetCategory(0)
-                                            onUpdateDiscStyle(DiscStyleConfig())
-                                        }
+                                        0 -> onResetCategory(0)
                                         5 -> onUpdateGesture(GestureConfig())
                                         else -> onResetCategory(layoutCategory)
                                     }
@@ -1357,6 +1335,11 @@ fun CustomizationPanel(
                             }
                             .padding(horizontal = 10.dp, vertical = 3.dp)
                     )
+                }
+
+                if (!dockAtTop) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    renderTabBar()
                 }
             }
         }

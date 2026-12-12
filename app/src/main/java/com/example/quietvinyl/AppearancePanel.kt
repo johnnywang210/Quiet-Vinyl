@@ -44,6 +44,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 
 data class BurnInConfig(
     val enabled: Boolean = true,
@@ -134,13 +148,21 @@ fun AppearancePanel(
     onClose: () -> Unit,
     pureViewEnabled: Boolean = false,
     onTogglePureView: (Boolean) -> Unit = {},
+    discStyle: DiscStyleConfig = DiscStyleConfig(),
+    onUpdateDiscStyle: (DiscStyleConfig) -> Unit = {},
+    onResetDiscStyle: () -> Unit = {},
+    onExportPreset: () -> String = { "" },
+    onImportPreset: (String) -> Boolean = { false },
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    var activeTab by remember { mutableIntStateOf(0) }     // 0 = 背景, 1 = 配色, 2 = 護屏
+    var activeTab by remember { mutableIntStateOf(0) }     // 0 = 背景, 1 = 盤面, 2 = 配色, 3 = 護屏
     var bgCategory by remember { mutableIntStateOf(0) }    // 0 = 質感, 1 = 取景
     var dockAtTop by remember { mutableStateOf(false) }
     var activeScrubId by remember { mutableStateOf<String?>(null) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var importInputText by remember { mutableStateOf("") }
 
     LaunchedEffect(activeTab, bgCategory) {
         activeScrubId = null
@@ -167,7 +189,8 @@ fun AppearancePanel(
     }
     val tabTitle = when (activeTab) {
         0 -> "背景"
-        1 -> "配色"
+        1 -> "盤面"
+        2 -> "配色"
         else -> "護屏"
     }
 
@@ -213,39 +236,50 @@ fun AppearancePanel(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                val renderTabBar: @Composable () -> Unit = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .graphicsLayer { alpha = chromeAlpha },
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        ExpressiveIconTab(activeTab == 0, theme, {
+                            if (!isScrubbing) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeTab = 0
+                            }
+                        }) { drawBackgroundGlyph(it) }
 
-                // 3 格 Material 3 Expressive 形變純圖標分頁列：背景 / 配色 / 護屏
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .graphicsLayer { alpha = chromeAlpha },
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    ExpressiveIconTab(activeTab == 0, theme, {
-                        if (!isScrubbing) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            activeTab = 0
-                        }
-                    }) { drawBackgroundGlyph(it) }
+                        ExpressiveIconTab(activeTab == 1, theme, {
+                            if (!isScrubbing) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeTab = 1
+                            }
+                        }) { drawDiscGlyph(it) }
 
-                    ExpressiveIconTab(activeTab == 1, theme, {
-                        if (!isScrubbing) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            activeTab = 1
-                        }
-                    }) { drawPaletteGlyph(it) }
+                        ExpressiveIconTab(activeTab == 2, theme, {
+                            if (!isScrubbing) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeTab = 2
+                            }
+                        }) { drawPaletteGlyph(it) }
 
-                    ExpressiveIconTab(activeTab == 2, theme, {
-                        if (!isScrubbing) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            activeTab = 2
-                        }
-                    }) { drawShieldGlyph(it) }
+                        ExpressiveIconTab(activeTab == 3, theme, {
+                            if (!isScrubbing) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeTab = 3
+                            }
+                        }) { drawShieldGlyph(it) }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
+
+                if (dockAtTop) {
+                    renderTabBar()
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
 
                 AnimatedContent(
                     targetState = activeTab,
@@ -450,6 +484,142 @@ fun AppearancePanel(
 
                         1 -> {
                             Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .graphicsLayer { alpha = chromeAlpha },
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "黑膠盤面質感",
+                                        color = theme.soft,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "重置盤面",
+                                        color = theme.accent,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(theme.trackBg.copy(alpha = 0.8f))
+                                            .clickable {
+                                                if (!isScrubbing) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    onResetDiscStyle()
+                                                }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                                    )
+                                }
+
+                                PanelToggleRow(
+                                    label = "對角光效微幅呼吸",
+                                    checked = discStyle.sheenBreath,
+                                    theme = theme
+                                ) {
+                                    if (!isScrubbing) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onUpdateDiscStyle(discStyle.copy(sheenBreath = !discStyle.sheenBreath))
+                                    }
+                                }
+
+                                PanelToggleRow(
+                                    label = "半透明彩膠質感",
+                                    checked = discStyle.translucentVinyl,
+                                    theme = theme
+                                ) {
+                                    if (!isScrubbing) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onUpdateDiscStyle(discStyle.copy(translucentVinyl = !discStyle.translucentVinyl))
+                                    }
+                                }
+
+                                PanelToggleRow(
+                                    label = "空白蠟區收尾弧線",
+                                    checked = discStyle.deadWaxArc,
+                                    theme = theme
+                                ) {
+                                    if (!isScrubbing) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onUpdateDiscStyle(discStyle.copy(deadWaxArc = !discStyle.deadWaxArc))
+                                    }
+                                }
+
+                                Text(
+                                    text = "空白蠟區刻字",
+                                    color = theme.soft.copy(alpha = 0.9f),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    DeadWaxMode.entries.forEach { mode ->
+                                        ExpressiveChip(
+                                            text = mode.label,
+                                            selected = discStyle.deadWaxMode == mode.id,
+                                            theme = theme,
+                                            horizontalPadding = 6.dp,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                if (!isScrubbing) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onUpdateDiscStyle(discStyle.copy(deadWaxMode = mode.id))
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+
+                                if (discStyle.deadWaxMode == DeadWaxMode.CUSTOM.id) {
+                                    BasicTextField(
+                                        value = discStyle.deadWaxCustom,
+                                        onValueChange = { next ->
+                                            onUpdateDiscStyle(discStyle.copy(deadWaxCustom = next.take(28)))
+                                        },
+                                        singleLine = true,
+                                        textStyle = TextStyle(
+                                            color = theme.soft,
+                                            fontSize = 12.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            letterSpacing = 0.8.sp
+                                        ),
+                                        cursorBrush = SolidColor(theme.accent),
+                                        decorationBox = { innerTextField ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(theme.trackBg)
+                                                    .border(1.dp, theme.accent.copy(alpha = 0.32f), RoundedCornerShape(14.dp))
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            ) {
+                                                if (discStyle.deadWaxCustom.isEmpty()) {
+                                                    Text(
+                                                        text = "輸入刻字內容（如 QUIET VINYL）",
+                                                        color = theme.muted.copy(alpha = 0.7f),
+                                                        fontSize = 12.sp,
+                                                        fontFamily = FontFamily.Monospace
+                                                    )
+                                                }
+                                                innerTextField()
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        2 -> {
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
@@ -634,6 +804,54 @@ fun AppearancePanel(
                                             onTogglePureView(!pureViewEnabled)
                                         }
                                     }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "複製設定碼",
+                                            color = theme.soft,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(theme.trackBg)
+                                                .clickable {
+                                                    if (!isScrubbing) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        val code = onExportPreset()
+                                                        if (code.isNotEmpty()) {
+                                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                            cm?.setPrimaryClip(ClipData.newPlainText("Quiet Vinyl Preset", code))
+                                                            Toast.makeText(context, "已複製全部排版與外觀設定碼", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    }
+                                                }
+                                                .padding(vertical = 8.dp)
+                                        )
+                                        Text(
+                                            text = "匯入設定碼",
+                                            color = theme.soft,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(theme.trackBg)
+                                                .clickable {
+                                                    if (!isScrubbing) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        importInputText = ""
+                                                        showImportDialog = true
+                                                    }
+                                                }
+                                                .padding(vertical = 8.dp)
+                                        )
+                                    }
+
                                     Text(
                                         text = if (burnInConfig.enabled) {
                                             "閒置 12 秒後統一壓低畫面亮度、隱藏控制列並啟用像素微移，防止 OLED 烙印且保留色彩原貌"
@@ -649,7 +867,76 @@ fun AppearancePanel(
                         }
                     }
                 }
+
+                if (!dockAtTop) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    renderTabBar()
+                }
             }
         }
+    }
+
+    if (showImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            containerColor = theme.surface,
+            titleContentColor = theme.soft,
+            textContentColor = theme.muted,
+            title = { Text("匯入設定碼", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                BasicTextField(
+                    value = importInputText,
+                    onValueChange = { importInputText = it },
+                    textStyle = TextStyle(
+                        color = theme.soft,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace
+                    ),
+                    cursorBrush = SolidColor(theme.accent),
+                    maxLines = 4,
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 72.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(theme.trackBg)
+                                .border(1.dp, theme.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                .padding(10.dp)
+                        ) {
+                            if (importInputText.isEmpty()) {
+                                Text(
+                                    text = "貼上 QV1:... 備份設定碼",
+                                    color = theme.muted.copy(alpha = 0.7f),
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                            innerTextField()
+                        }
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val ok = onImportPreset(importInputText)
+                        showImportDialog = false
+                        Toast.makeText(
+                            context,
+                            if (ok) "已成功匯入全部排版與外觀設定" else "設定碼格式無效，請確認完整複製",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                ) {
+                    Text("套用", color = theme.accent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportDialog = false }) {
+                    Text("取消", color = theme.muted)
+                }
+            }
+        )
     }
 }

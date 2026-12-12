@@ -27,17 +27,23 @@ object LyricsRepository {
     private val TIME_TAG_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
     private val META_TAG_REGEX = Regex("""^\[(ti|ar|al|by|offset|re|ve|length):.*]$""", RegexOption.IGNORE_CASE)
 
-    /** 打開排版工作台但尚未播歌（或純音樂）時的四層預覽範例 */
-    val PREVIEW_LYRICS = LyricsData(
-        lines = listOf(
-            LyricLine(0L, "上一句歌詞會柔和地向上淡出"),
-            LyricLine(3000L, "正在唱到的主句最長、最粗也最清晰"),
-            LyricLine(6000L, "下一句在下方靜靜準備進入焦點"),
-            LyricLine(9000L, "下下句更小更淡，沒有上上句")
-        ),
-        isSynced = true,
-        isPreview = true
-    )
+    /** 打開排版工作台但尚未播歌（或純音樂）時的四層預覽範例（最底行自動讀取 build.gradle.kts 版本號） */
+    fun previewLyrics(versionName: String): LyricsData {
+        val cleanVer = versionName.trim().ifEmpty { "0.13.00" }
+        val verLabel = if (cleanVer.startsWith("v", ignoreCase = true)) cleanVer else "v$cleanVer"
+        return LyricsData(
+            lines = listOf(
+                LyricLine(0L, "Never gonna give you up"),
+                LyricLine(3000L, "Never gonna let you down"),
+                LyricLine(6000L, "Never gonna run around and desert you"),
+                LyricLine(9000L, verLabel)
+            ),
+            isSynced = true,
+            isPreview = true
+        )
+    }
+
+    val PREVIEW_LYRICS: LyricsData = previewLyrics("0.13.00")
 
     fun getCached(trackKey: String): LyricsData? = cache[trackKey]
 
