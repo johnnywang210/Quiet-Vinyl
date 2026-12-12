@@ -474,10 +474,15 @@ internal fun PanelHeaderIconButtons(
     theme: VinylThemeColors,
     onToggleDock: () -> Unit,
     onClose: () -> Unit,
-    onReset: (() -> Unit)? = null
+    onReset: (() -> Unit)? = null,
+    isHorizontalDock: Boolean = false
 ) {
     val arrowRotation by animateFloatAsState(
-        targetValue = if (dockAtTop) 180f else 0f,
+        targetValue = if (isHorizontalDock) {
+            if (dockAtTop) 90f else -90f
+        } else {
+            if (dockAtTop) 180f else 0f
+        },
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "dockArrowRot"
     )
@@ -522,30 +527,29 @@ internal fun PanelHeaderIconButtons(
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.size(16.dp)) {
-                    // 標準 Material 3 Replay 幾何比例（24x24 座標系等比縮放，實心俐落三角箭頭無重疊）
-                    val u = size.minDimension / 24f
-                    val sw = 2.2f * u
-                    val cx = 12f * u
-                    val cy = 13.5f * u
-                    val r = 6.5f * u
-                    // 從 12 點鐘順時針畫 270° 至 9 點鐘（左上方留出乾淨 90° 開口）
+                    val sw = 1.8.dp.toPx()
+                    val cx = size.width / 2f
+                    val cy = size.height * 0.54f
+                    val r = size.minDimension * 0.35f
                     drawArc(
                         color = dockIconColor,
-                        startAngle = -90f,
-                        sweepAngle = 270f,
+                        startAngle = -85f,
+                        sweepAngle = 265f,
                         useCenter = false,
                         topLeft = Offset(cx - r, cy - r),
                         size = Size(r * 2f, r * 2f),
                         style = Stroke(width = sw, cap = StrokeCap.Round)
                     )
-                    // 12 點鐘向左指的實心等腰三角箭頭（頂點在左、底邊貼齊弧線起點）
-                    val arrow = Path().apply {
-                        moveTo(7.4f * u, 7.0f * u)
-                        lineTo(12.2f * u, 3.2f * u)
-                        lineTo(12.2f * u, 10.8f * u)
-                        close()
+                    // 俐落逆時針箭頭（精準對齊 12 點鐘弧線起點，向左指）
+                    val ax = cx - 0.4.dp.toPx()
+                    val ay = cy - r
+                    val wing = 2.5.dp.toPx()
+                    val p = Path().apply {
+                        moveTo(ax + wing, ay - wing)
+                        lineTo(ax, ay)
+                        lineTo(ax + wing, ay + wing)
                     }
-                    drawPath(arrow, color = dockIconColor)
+                    drawPath(p, dockIconColor, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
             }
         }
@@ -766,6 +770,9 @@ fun CustomizationPanel(
     currentZoomAnchor: String,
     screenWidthDp: Float,
     screenHeightDp: Float,
+    stageWidthDp: Float = screenWidthDp,
+    stageHeightDp: Float = screenHeightDp,
+    isLyricsOpen: Boolean = tuning.lyricsEnabled,
     onSelectZoomAnchor: (ZoomAnchor) -> Unit,
     onUpdateTuning: (LayoutTuning) -> Unit,
     onResetCategory: (Int) -> Unit,
@@ -780,8 +787,9 @@ fun CustomizationPanel(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val isLandscapePanel = screenWidthDp > screenHeightDp && screenWidthDp >= 500f
     var layoutCategory by remember { mutableIntStateOf(0) } // 0=唱片, 1=唱臂, 2=歌名, 3=按鍵/進度, 4=歌詞, 5=互動
-    var dockAtTop by remember { mutableStateOf(false) }
+    var dockAtTop by remember(isLandscapePanel) { mutableStateOf(!isLandscapePanel) }
     var activeScrubId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(seekAllowed) {
@@ -809,16 +817,89 @@ fun CustomizationPanel(
         label = "layoutChromeAlpha"
     )
 
-    val discMaxX = (screenWidthDp * 0.65f).coerceAtLeast(160f)
-    val discMaxY = (screenHeightDp * 0.65f).coerceAtLeast(180f)
-    val titleRangeY = (screenHeightDp * 0.78f).coerceAtLeast(220f)
-    val seekMinY = -(screenHeightDp * 0.35f).coerceAtLeast(120f)
-    val seekMaxY = (screenHeightDp * 0.90f).coerceAtLeast(240f)
-    val ctrlMinY = -(screenHeightDp * 0.30f).coerceAtLeast(100f)
-    val ctrlMaxY = (screenHeightDp * 0.92f).coerceAtLeast(240f)
-    val marginMaxX = (screenWidthDp * 0.42f).coerceAtLeast(60f)
-    val lyricsMaxX = (screenWidthDp * 0.48f).coerceAtLeast(90f)
-    val lyricsRangeY = (screenHeightDp * 0.60f).coerceAtLeast(180f)
+    val isSquareProfile = profileKey == LayoutProfileKey.SQUARE_CLASSIC || profileKey == LayoutProfileKey.SQUARE_ZOOMED
+    val isLandscapeProfile = profileKey == LayoutProfileKey.LANDSCAPE_CLASSIC || profileKey == LayoutProfileKey.LANDSCAPE_ZOOMED
+    val stageW = stageWidthDp.coerceAtLeast(240f)
+    val stageH = stageHeightDp.coerceAtLeast(240f)
+    val rawAnchor = ZoomAnchor.fromId(tuning.zoomAnchor)
+    val effectiveAnchor = if (!profileKey.isZoomed) {
+        null
+    } else if (rawAnchor != ZoomAnchor.AUTO) {
+        rawAnchor
+    } else {
+        when {
+            isLandscapeProfile -> ZoomAnchor.TOP_LEFT
+            isSquareProfile -> ZoomAnchor.TOP_RIGHT
+            else -> ZoomAnchor.RIGHT
+        }
+    }
+    val isBottomAnchor = profileKey.isZoomed && effectiveAnchor == ZoomAnchor.BOTTOM
+    val isCornerAnchor = profileKey.isZoomed && (effectiveAnchor == ZoomAnchor.TOP_LEFT || effectiveAnchor == ZoomAnchor.TOP_RIGHT)
+    val compactSp = isSquareProfile || isLandscapeProfile
+    val cornerM = when {
+        isSquareProfile -> 16f
+        isLandscapeProfile -> 32f
+        else -> 24f
+    }
+    val landClassicSeekB = (stageH * 0.50f - 13f).coerceAtLeast(76f)
+    val baseCtrlB = when {
+        !profileKey.isZoomed && isLandscapeProfile -> (landClassicSeekB - 64f).coerceAtLeast(12f)
+        !profileKey.isZoomed && isSquareProfile -> stageH * 0.205f
+        !profileKey.isZoomed -> 68f
+        isBottomAnchor -> (stageH * (if (isLandscapeProfile) 0.58f else 0.60f)).coerceIn(110f, (stageH - 180f).coerceAtLeast(110f))
+        isCornerAnchor -> cornerM
+        isLandscapeProfile -> (landClassicSeekB - 64f).coerceAtLeast(12f)
+        isSquareProfile -> 14f
+        else -> 56f
+    }
+    val baseSeekB = when {
+        !profileKey.isZoomed && isLandscapeProfile -> landClassicSeekB
+        !profileKey.isZoomed && isSquareProfile -> stageH * 0.205f + 44f
+        !profileKey.isZoomed -> 126f
+        isBottomAnchor -> baseCtrlB + (if (compactSp) 48f else 58f)
+        isCornerAnchor -> cornerM + (if (compactSp) 44f else 56f)
+        isLandscapeProfile -> landClassicSeekB
+        isSquareProfile -> 58f
+        else -> 114f
+    }
+    val baseTitleB = when {
+        !profileKey.isZoomed && isLandscapeProfile -> landClassicSeekB + 40f
+        !profileKey.isZoomed && isSquareProfile -> stageH * 0.205f + 72f
+        !profileKey.isZoomed -> stageH * 0.34f
+        isBottomAnchor -> baseCtrlB + (if (compactSp) 80f else 96f)
+        isCornerAnchor -> cornerM + (if (compactSp) 74f else 92f)
+        isLandscapeProfile -> landClassicSeekB + 40f
+        isSquareProfile -> 86f
+        else -> stageH * 0.68f
+    }
+    val baseLyricsB = when {
+        !profileKey.isZoomed && isLandscapeProfile -> landClassicSeekB + 108f
+        !profileKey.isZoomed && isSquareProfile -> stageH * 0.205f + 124f
+        !profileKey.isZoomed -> baseSeekB + 56f
+        isBottomAnchor -> baseTitleB + 78f
+        isCornerAnchor -> baseTitleB + 72f
+        isLandscapeProfile -> landClassicSeekB + 108f
+        isSquareProfile -> 136f
+        else -> baseSeekB + 64f
+    }
+    val closedDelta = if (isLyricsOpen) LyricsClosedDelta() else LayoutTuning.lyricsClosedDeltaFor(profileKey, rawAnchor)
+    val effCtrlB = baseCtrlB + closedDelta.controlsOffsetY
+    val effSeekB = baseSeekB + closedDelta.seekOffsetY
+    val effTitleB = baseTitleB + closedDelta.titleOffsetY
+
+    val discMaxX = (stageW * 0.60f).coerceAtLeast(160f)
+    val discMaxY = (stageH * 0.65f).coerceAtLeast(180f)
+    val titleMinY = minOf(4f - effTitleB, tuning.titleOffsetY)
+    val titleMaxY = maxOf((stageH - 54f).coerceAtLeast(4f) - effTitleB, tuning.titleOffsetY, titleMinY + 20f)
+    val seekMinY = minOf(0f - effSeekB, tuning.seekOffsetY)
+    val seekMaxY = maxOf((stageH - 26f).coerceAtLeast(0f) - effSeekB, tuning.seekOffsetY, seekMinY + 20f)
+    val ctrlMinY = minOf(0f - effCtrlB, tuning.controlsOffsetY)
+    val ctrlMaxY = maxOf((stageH - 52f).coerceAtLeast(0f) - effCtrlB, tuning.controlsOffsetY, ctrlMinY + 20f)
+    val lyricsMinY = minOf(0f - baseLyricsB, tuning.lyricsOffsetY)
+    val lyricsMaxY = maxOf((stageH - 80f).coerceAtLeast(0f) - baseLyricsB, tuning.lyricsOffsetY, lyricsMinY + 20f)
+    val marginMinX = if (isBottomAnchor) -(stageW * 0.42f).coerceAtLeast(120f) else -20f
+    val marginMaxX = (stageW * 0.42f).coerceAtLeast(if (isBottomAnchor) 120f else 60f)
+    val lyricsMaxX = (stageW * 0.48f).coerceAtLeast(90f)
 
     val catName = when (layoutCategory) {
         0 -> "唱片"
@@ -829,18 +910,29 @@ fun CustomizationPanel(
         else -> "互動"
     }
 
+    val panelAlign = if (isLandscapePanel) {
+        if (dockAtTop) Alignment.CenterStart else Alignment.CenterEnd
+    } else {
+        if (dockAtTop) Alignment.TopCenter else Alignment.BottomCenter
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 14.dp),
-        contentAlignment = if (dockAtTop) Alignment.TopCenter else Alignment.BottomCenter
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        contentAlignment = panelAlign
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(26.dp),
             color = panelBgColor,
             modifier = Modifier
+                .widthIn(
+                    max = if (isLandscapePanel) {
+                        (screenWidthDp * 0.36f).coerceIn(308f, 430f).dp
+                    } else {
+                        (screenWidthDp * 0.88f).coerceIn(332f, 420f).dp
+                    }
+                )
                 .fillMaxWidth()
-                .widthIn(max = 376.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -871,6 +963,7 @@ fun CustomizationPanel(
                     PanelHeaderIconButtons(
                         dockAtTop = dockAtTop,
                         theme = theme,
+                        isHorizontalDock = isLandscapePanel,
                         onToggleDock = { if (!isScrubbing) dockAtTop = !dockAtTop },
                         onClose = { if (!isScrubbing) onClose() },
                         onReset = {
@@ -955,7 +1048,7 @@ fun CustomizationPanel(
                         .fillMaxWidth()
                         .heightIn(max = maxBodyHeight)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     when (layoutCategory) {
                         0 -> {
@@ -1079,7 +1172,7 @@ fun CustomizationPanel(
                             ExpressiveSlider(
                                 label = "上下",
                                 value = tuning.titleOffsetY,
-                                range = -titleRangeY..titleRangeY,
+                                range = titleMinY..titleMaxY,
                                 valueText = String.format(Locale.US, "%+.0f", tuning.titleOffsetY),
                                 theme = theme,
                                 activeScrubId = activeScrubId,
@@ -1105,7 +1198,7 @@ fun CustomizationPanel(
                             ExpressiveSlider(
                                 label = "邊距",
                                 value = tuning.marginOffsetX,
-                                range = -20f..marginMaxX,
+                                range = marginMinX..marginMaxX,
                                 valueText = String.format(Locale.US, "%+.0f", tuning.marginOffsetX),
                                 theme = theme,
                                 activeScrubId = activeScrubId,
@@ -1215,7 +1308,7 @@ fun CustomizationPanel(
                                 ) {
                                     if (!isScrubbing) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onUpdateTuning(tuning.withLyricsToggled(!tuning.lyricsEnabled))
+                                        onUpdateTuning(tuning.copy(lyricsEnabled = !tuning.lyricsEnabled))
                                     }
                                 }
                             }
@@ -1288,7 +1381,7 @@ fun CustomizationPanel(
                                 ExpressiveSlider(
                                     label = "上下",
                                     value = tuning.lyricsOffsetY,
-                                    range = -lyricsRangeY..lyricsRangeY,
+                                    range = lyricsMinY..lyricsMaxY,
                                     valueText = String.format(Locale.US, "%+.0f", tuning.lyricsOffsetY),
                                     theme = theme,
                                     activeScrubId = activeScrubId,
@@ -1602,17 +1695,16 @@ internal fun ExpressiveSlider(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp)
+            .height(32.dp)
             .graphicsLayer {
                 alpha = rowAlpha
                 clip = false
             },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = Modifier.width(22.dp),
-            contentAlignment = Alignment.Center
+            modifier = Modifier.width(30.dp),
+            contentAlignment = Alignment.CenterStart
         ) {
             Canvas(modifier = Modifier.size(16.dp)) {
                 drawSliderGlyph(label, theme.soft.copy(alpha = if (isSelfScrubbing) 1f else 0.85f))
@@ -1723,18 +1815,18 @@ internal fun ExpressiveSlider(
 
         Box(
             modifier = Modifier
-                .width(54.dp)
-                .height(28.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .width(50.dp)
+                .height(26.dp)
+                .clip(RoundedCornerShape(8.dp))
                 .background(
                     if (isSelfScrubbing) Color.Transparent
-                    else theme.trackBg.copy(alpha = 0.65f)
+                    else theme.trackBg.copy(alpha = 0.55f)
                 )
                 .clickable(enabled = !isDragging && activeScrubId == null) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     showInputDialog = true
                 }
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 4.dp),
             contentAlignment = Alignment.CenterEnd
         ) {
             Text(
@@ -2241,6 +2333,7 @@ fun SeekableProgressBar(
     theme: VinylThemeColors,
     modifier: Modifier = Modifier,
     readOnly: Boolean = false,
+    scaleFactor: Float = 1f,
     onDragStart: (Float) -> Unit,
     onDrag: (Float) -> Unit,
     onDragEnd: (Float) -> Unit
@@ -2250,14 +2343,15 @@ fun SeekableProgressBar(
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
     val interactive = enabled && !readOnly
     val visualDragging = isDragging && !readOnly
+    val sf = scaleFactor.coerceIn(0.85f, 1.80f)
 
     val trackHeight by animateDpAsState(
-        targetValue = if (visualDragging) 6.dp else 3.5.dp,
+        targetValue = (if (visualDragging) 6.dp else 3.5.dp) * sf,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "trackHeight"
     )
     val thumbRadius by animateDpAsState(
-        targetValue = if (visualDragging) 6.5.dp else 0.dp,
+        targetValue = (if (visualDragging) 6.5.dp else 0.dp) * sf,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "thumbRadius"
     )
@@ -2279,7 +2373,7 @@ fun SeekableProgressBar(
 
     Box(
         modifier = modifier
-            .height(26.dp)
+            .height((26.dp * sf).coerceAtLeast(26.dp))
             .pointerInput(interactive) {
                 if (!interactive) return@pointerInput
                 detectTapGestures { offset ->

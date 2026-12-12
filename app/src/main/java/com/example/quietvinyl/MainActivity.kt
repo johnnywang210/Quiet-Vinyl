@@ -21,7 +21,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -66,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,10 +82,6 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.random.Random
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 
 private const val WAITING_TITLE = "等待播放中"
 private const val WAITING_SUBTITLE = "請在背景開啟音樂播放"
@@ -707,19 +703,81 @@ fun QuietVinylApp(
                 }
             }
     ) {
-        val density = LocalDensity.current
-        val minSide = minOf(maxWidth, maxHeight)
-        val maxSide = maxOf(maxWidth, maxHeight)
+        val baseDensity = LocalDensity.current
+        val realWidth = maxWidth
+        val realHeight = maxHeight
+        val minSide = minOf(realWidth, realHeight)
+        val maxSide = maxOf(realWidth, realHeight)
         val aspectRatio = maxSide / minSide.coerceAtLeast(1.dp)
 
         // 三態螢幕辨識：近正方形小外螢幕 vs 橫屏 vs 直屏
         val isSquareScreen = aspectRatio < 1.22f && minSide < 520.dp
-        val isLandscape = !isSquareScreen && maxWidth > maxHeight
-        val isLargeTablet = minSide >= 550.dp
-        val compactControls = isSquareScreen || (isLandscape && maxHeight < 420.dp)
+        val isLandscape = !isSquareScreen && realWidth > realHeight
+
+        // 全局單一等比畫布縮放（Canvas Scaler）：
+        // 以三星 S25 Ultra（直屏 412×900dp / 橫屏 900×412dp / 外屏 380×380dp）為唯一設計基準，
+        // 透過覆寫播放器舞台的 LocalDensity，讓字體、歌詞、間距、按鍵與偏移以同一倍率無損放大，
+        // 100% 鎖死視覺協調感，絕不被不同螢幕長寬比拉扯走樣
+        val refW = when {
+            isSquareScreen -> 380f
+            isLandscape -> 900f
+            else -> 412f
+        }
+        val refH = when {
+            isSquareScreen -> 380f
+            isLandscape -> 412f
+            else -> 900f
+        }
+        val rw = realWidth.value / refW
+        val rh = realHeight.value / refH
+        val stageScale = when {
+            isSquareScreen -> minOf(rw, rh)
+            isLandscape -> if (rh > rw) minOf(rh, rw * 1.10f) else minOf(rw, rh)
+            else -> minOf(rw, rh)
+        }.coerceIn(0.72f, 2.40f)
+        val stageWidthDp = realWidth.value / stageScale
+        val stageHeightDp = realHeight.value / stageScale
+        val stageDensity = remember(baseDensity, stageScale) {
+            Density(
+                density = baseDensity.density * stageScale,
+                fontScale = baseDensity.fontScale
+            )
+        }
 
         val profileKey = LayoutProfileKey.resolve(isSquareScreen, isLandscape, isZoomedMode)
         val tuning = layoutTunings[profileKey] ?: LayoutTuning.defaultFor(profileKey)
+        val zoomedProfileKey = LayoutProfileKey.resolve(isSquareScreen, isLandscape, true)
+        val zoomedTuning = layoutTunings[zoomedProfileKey] ?: LayoutTuning.defaultFor(zoomedProfileKey)
+
+        val targetDimAlpha = when {
+            isPreviewingBrightness -> (1f - burnInConfig.idleBrightness).coerceIn(0f, 0.90f)
+            isIdle && burnInConfig.enabled -> (1f - burnInConfig.idleBrightness).coerceIn(0f, 0.90f)
+            else -> 0f
+        }
+        val animatedDimAlpha by animateFloatAsState(
+            targetValue = targetDimAlpha,
+            animationSpec = tween(durationMillis = if (isPreviewingBrightness) 240 else 900),
+            label = "burnInDimAlpha"
+        )
+
+
+        // ============================================================
+        // 圖層 0：專輯背景層（原生解析度全螢幕鋪滿，不受等比縮放裁切）
+        // ============================================================
+        FrostedAlbumBackground(
+            albumArt = currentSnapshot.albumArt,
+            config = bgConfig,
+            theme = theme,
+            idleDimFactor = bgIdleDimFactor
+        )
+
+        // ============================================================
+        // 播放器主舞台（圖層 1 ~ 4）：套用全局單一等比 LocalDensity
+        // ============================================================
+        CompositionLocalProvider(LocalDensity provides stageDensity) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val density = LocalDensity.current
+                val compactControls = isSquareScreen || isLandscape
 
         val capsuleShadowPaint = remember {
             AndroidPaint().apply {
@@ -749,31 +807,36 @@ fun QuietVinylApp(
         val shiftX by animateDpAsState(shiftXTarget, tween(2000), label = "shiftX")
         val shiftY by animateDpAsState(shiftYTarget, tween(2000), label = "shiftY")
 
-        var isLyricsTransitioning by remember { mutableStateOf(false) }
-        var lastLyricsEnabledState by remember(profileKey, tuning.zoomAnchor) { mutableStateOf(tuning.lyricsEnabled) }
-        LaunchedEffect(tuning.lyricsEnabled) {
-            if (tuning.lyricsEnabled != lastLyricsEnabledState) {
-                lastLyricsEnabledState = tuning.lyricsEnabled
-                isLyricsTransitioning = true
-                delay(780L)
-                isLyricsTransitioning = false
+        val previewLyricsData = remember(context) {
+            val verName = try {
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.17.03"
+            } catch (_: Exception) {
+                "0.17.03"
             }
+            LyricsRepository.previewLyrics(verName)
         }
+        val activeLyrics = lyricsData ?: if (showCustomPanel) previewLyricsData else null
+        val isLyricsLayoutOpen = tuning.lyricsEnabled && activeLyrics != null
+
+        // 獨立且固定節奏的歌詞展開／收起彈簧（完全不受面板開關狀態或協程競態影響，速度始終均勻柔和）
+        val lyricsOpenProgress by animateFloatAsState(
+            targetValue = if (isLyricsLayoutOpen) 1f else 0f,
+            animationSpec = spring(
+                dampingRatio = 0.95f,
+                stiffness = 52f
+            ),
+            label = "lyricsOpenProgress"
+        )
+        val lyricsClosedFactor = (1f - lyricsOpenProgress).coerceIn(0f, 1f)
 
         val layoutDpSpring = spring<Dp>(
             dampingRatio = if (showCustomPanel) Spring.DampingRatioNoBouncy else Spring.DampingRatioLowBouncy,
             stiffness = if (showCustomPanel) Spring.StiffnessHigh else Spring.StiffnessLow
         )
-        val lyricsShiftDpSpring = spring<Dp>(
-            dampingRatio = if (isLyricsTransitioning) 0.60f else if (showCustomPanel) Spring.DampingRatioNoBouncy else Spring.DampingRatioLowBouncy,
-            stiffness = if (isLyricsTransitioning) 250f else if (showCustomPanel) Spring.StiffnessHigh else Spring.StiffnessLow
-        )
         val layoutFloatSpring = spring<Float>(
             dampingRatio = if (showCustomPanel) Spring.DampingRatioNoBouncy else Spring.DampingRatioLowBouncy,
             stiffness = if (showCustomPanel) Spring.StiffnessHigh else Spring.StiffnessLow
         )
-        val zoomedProfileKey = LayoutProfileKey.resolve(isSquareScreen, isLandscape, true)
-        val zoomedTuning = layoutTunings[zoomedProfileKey] ?: LayoutTuning.defaultFor(zoomedProfileKey)
         val effectiveAnchor = if (!isZoomedMode) {
             null
         } else {
@@ -801,9 +864,9 @@ fun QuietVinylApp(
             }
         } else {
             when {
-                isLandscape -> minOf(maxHeight * 0.80f, maxWidth * 0.50f)
+                isLandscape -> minOf(maxHeight * 0.80f, maxWidth * 0.43f)
                 isSquareScreen -> minOf(maxWidth, maxHeight) * 0.37f
-                else -> minOf(maxWidth * 0.66f, maxHeight * 0.34f, if (isLargeTablet) 460.dp else 250.dp)
+                else -> minOf(maxWidth * 0.66f, maxHeight * 0.34f, 250.dp)
             }
         }
 
@@ -834,16 +897,6 @@ fun QuietVinylApp(
             }
         }
 
-        val targetDimAlpha = when {
-            isPreviewingBrightness -> (1f - burnInConfig.idleBrightness).coerceIn(0f, 0.90f)
-            isIdle && burnInConfig.enabled -> (1f - burnInConfig.idleBrightness).coerceIn(0f, 0.90f)
-            else -> 0f
-        }
-        val animatedDimAlpha by animateFloatAsState(
-            targetValue = targetDimAlpha,
-            animationSpec = tween(durationMillis = if (isPreviewingBrightness) 240 else 900),
-            label = "burnInDimAlpha"
-        )
 
         val animatedDiscSize by animateDpAsState(
             targetValue = (baseDiscSize * tuning.discScale).coerceAtLeast(48.dp),
@@ -901,6 +954,7 @@ fun QuietVinylApp(
                 effectiveAnchor == ZoomAnchor.RIGHT -> ((if (isLandscape) 32.dp else baseMargin) + tuning.marginOffsetX.dp)
                     .coerceIn(0.dp, (maxWidth * 0.55f).coerceAtLeast(8.dp))
                 effectiveAnchor == ZoomAnchor.TOP_LEFT || effectiveAnchor == ZoomAnchor.LEFT -> 16.dp
+                effectiveAnchor == ZoomAnchor.BOTTOM -> 20.dp
                 else -> (20.dp + tuning.marginOffsetX.dp)
                     .coerceIn(0.dp, (maxWidth * 0.42f).coerceAtLeast(8.dp))
             },
@@ -918,6 +972,7 @@ fun QuietVinylApp(
                 effectiveAnchor == ZoomAnchor.LEFT -> ((if (isLandscape) 32.dp else baseMargin) + tuning.marginOffsetX.dp)
                     .coerceIn(0.dp, (maxWidth * 0.55f).coerceAtLeast(8.dp))
                 effectiveAnchor == ZoomAnchor.TOP_RIGHT || effectiveAnchor == ZoomAnchor.RIGHT -> 16.dp
+                effectiveAnchor == ZoomAnchor.BOTTOM -> 20.dp
                 else -> (20.dp + tuning.marginOffsetX.dp)
                     .coerceIn(0.dp, (maxWidth * 0.42f).coerceAtLeast(8.dp))
             },
@@ -926,8 +981,17 @@ fun QuietVinylApp(
         )
         val contentStartPadding = rawStartPadding.coerceAtLeast(0.dp)
         val contentEndPadding = rawEndPadding.coerceAtLeast(0.dp)
+        val animatedBottomShiftX by animateDpAsState(
+            targetValue = if (isZoomedMode && effectiveAnchor == ZoomAnchor.BOTTOM) {
+                tuning.marginOffsetX.dp.coerceIn(-maxWidth * 0.42f, maxWidth * 0.42f)
+            } else {
+                0.dp
+            },
+            animationSpec = layoutDpSpring,
+            label = "bottomShiftX"
+        )
 
-        // --- C. 按鍵、進度條、歌名與歌詞位置 ---
+        // --- C. 按鍵、進度條、歌名與歌詞位置（全部在 S25 Ultra 虛擬畫布內原生計算，LocalDensity 自動等比縮放） ---
         val landscapeClassicSeekBase = (maxHeight * 0.50f - 13.dp).coerceAtLeast(76.dp)
         val isCornerAnchor = effectiveAnchor == ZoomAnchor.TOP_LEFT || effectiveAnchor == ZoomAnchor.TOP_RIGHT
 
@@ -983,23 +1047,43 @@ fun QuietVinylApp(
             else -> baseSeekBarBottom + 64.dp
         }
 
+        val rawAnchor = ZoomAnchor.fromId(tuning.zoomAnchor)
+        val profileClosedDelta = LayoutTuning.lyricsClosedDeltaFor(profileKey, rawAnchor)
+
         val rawControlsBottom by animateDpAsState(
-            targetValue = (baseControlsBottom + tuning.controlsOffsetY.dp)
-                .coerceIn(0.dp, (maxHeight - 52.dp).coerceAtLeast(0.dp)),
-            animationSpec = lyricsShiftDpSpring,
+            targetValue = baseControlsBottom + tuning.controlsOffsetY.dp,
+            animationSpec = layoutDpSpring,
             label = "ctrlBottom"
         )
         val rawSeekBarBottom by animateDpAsState(
-            targetValue = (baseSeekBarBottom + tuning.seekOffsetY.dp)
-                .coerceIn(0.dp, (maxHeight - 26.dp).coerceAtLeast(0.dp)),
-            animationSpec = lyricsShiftDpSpring,
+            targetValue = baseSeekBarBottom + tuning.seekOffsetY.dp,
+            animationSpec = layoutDpSpring,
             label = "seekBottom"
         )
         val rawTitleBottom by animateDpAsState(
-            targetValue = (baseTitleBottom + tuning.titleOffsetY.dp)
-                .coerceIn(4.dp, (maxHeight - 54.dp).coerceAtLeast(4.dp)),
-            animationSpec = lyricsShiftDpSpring,
+            targetValue = baseTitleBottom + tuning.titleOffsetY.dp,
+            animationSpec = layoutDpSpring,
             label = "titleBottom"
+        )
+        val animatedClosedCtrlDelta by animateDpAsState(
+            targetValue = profileClosedDelta.controlsOffsetY.dp,
+            animationSpec = layoutDpSpring,
+            label = "closedCtrlDelta"
+        )
+        val animatedClosedSeekDelta by animateDpAsState(
+            targetValue = profileClosedDelta.seekOffsetY.dp,
+            animationSpec = layoutDpSpring,
+            label = "closedSeekDelta"
+        )
+        val animatedClosedTitleDelta by animateDpAsState(
+            targetValue = profileClosedDelta.titleOffsetY.dp,
+            animationSpec = layoutDpSpring,
+            label = "closedTitleDelta"
+        )
+        val animatedClosedTitleScaleDelta by animateFloatAsState(
+            targetValue = profileClosedDelta.titleScale,
+            animationSpec = layoutFloatSpring,
+            label = "closedTitleScaleDelta"
         )
         val rawLyricsBottom by animateDpAsState(
             targetValue = (baseLyricsBottom + tuning.lyricsOffsetY.dp)
@@ -1042,9 +1126,12 @@ fun QuietVinylApp(
             label = "lyricsMaxW"
         )
 
-        val targetControlsBottom = rawControlsBottom.coerceAtLeast(0.dp)
-        val targetSeekBarBottom = rawSeekBarBottom.coerceAtLeast(0.dp)
-        val targetTitleBottom = rawTitleBottom.coerceAtLeast(0.dp)
+        val targetControlsBottom = (rawControlsBottom + animatedClosedCtrlDelta * lyricsClosedFactor)
+            .coerceIn(0.dp, (maxHeight - 52.dp).coerceAtLeast(0.dp))
+        val targetSeekBarBottom = (rawSeekBarBottom + animatedClosedSeekDelta * lyricsClosedFactor)
+            .coerceIn(0.dp, (maxHeight - 26.dp).coerceAtLeast(0.dp))
+        val targetTitleBottom = (rawTitleBottom + animatedClosedTitleDelta * lyricsClosedFactor)
+            .coerceIn(4.dp, (maxHeight - 54.dp).coerceAtLeast(4.dp))
         val targetLyricsBottom = rawLyricsBottom.coerceAtLeast(0.dp)
         val targetSeekBarWidth = rawSeekBarWidth.coerceAtLeast(24.dp)
         val targetTitleMaxWidth = rawTitleMaxWidth.coerceAtLeast(48.dp)
@@ -1067,29 +1154,37 @@ fun QuietVinylApp(
         )
 
         val baseTitleSp = when {
-            isLandscape && !isZoomedMode -> if (maxHeight >= 550.dp) 27f else 21f
-            isLandscape && isZoomedMode -> if (maxHeight >= 550.dp) 25f else 19f
+            isLandscape && !isZoomedMode -> 21f
+            isLandscape && isZoomedMode -> 19f
             isZoomedMode && isSquareScreen -> 20f
             !isZoomedMode && isSquareScreen -> 17f
-            isZoomedMode && !isSquareScreen -> if (isLargeTablet) 28f else 22f
-            else -> if (isLargeTablet) 24f else 18f
+            isZoomedMode && !isSquareScreen -> 22f
+            else -> 18f
         }
         val baseArtistSp = when {
-            isLandscape -> if (maxHeight >= 550.dp) 15.5f else 13f
-            isLargeTablet -> 15.5f
+            isLandscape -> 13f
             isZoomedMode -> 13.5f
             else -> 12.5f
         }
-        val titleFontSizeSp by animateFloatAsState(
-            targetValue = baseTitleSp * tuning.titleScale,
+        val animatedBaseTitleSp by animateFloatAsState(
+            targetValue = baseTitleSp,
             animationSpec = layoutFloatSpring,
-            label = "titleFontSp"
+            label = "baseTitleSp"
         )
-        val artistFontSizeSp by animateFloatAsState(
-            targetValue = baseArtistSp * tuning.titleScale,
+        val animatedBaseArtistSp by animateFloatAsState(
+            targetValue = baseArtistSp,
             animationSpec = layoutFloatSpring,
-            label = "artistFontSp"
+            label = "baseArtistSp"
         )
+        val animatedTitleScale by animateFloatAsState(
+            targetValue = tuning.titleScale,
+            animationSpec = layoutFloatSpring,
+            label = "titleScaleBase"
+        )
+        val effectiveTitleScale = (animatedTitleScale + animatedClosedTitleScaleDelta * lyricsClosedFactor)
+            .coerceIn(0.55f, 1.80f)
+        val titleFontSizeSp = animatedBaseTitleSp * effectiveTitleScale
+        val artistFontSizeSp = animatedBaseArtistSp * effectiveTitleScale
 
         // --- D. 無裁切完整唱片切歌滑動與升降縮放 ---
         val screenWidthPx = with(density) { maxWidth.toPx() }
@@ -1195,16 +1290,6 @@ fun QuietVinylApp(
             }
         }
         val displayRatio = if (isDraggingSeek) dragProgressRatio else progressRatio
-
-        // ============================================================
-        // 圖層 0：專輯背景層（清晰原圖 ~ 極致毛玻璃，關閉時純黑 OLED）
-        // ============================================================
-        FrostedAlbumBackground(
-            albumArt = currentSnapshot.albumArt,
-            config = bgConfig,
-            theme = theme,
-            idleDimFactor = bgIdleDimFactor
-        )
 
         // ============================================================
         // 圖層 1：全螢幕無裁切黑膠唱片層（統一分流長按／雙擊／搓唱片／拖唱臂）
@@ -1517,7 +1602,7 @@ fun QuietVinylApp(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .offset(x = shiftX, y = shiftY)
+                .offset(x = shiftX + animatedBottomShiftX, y = shiftY)
                 .padding(start = contentStartPadding, end = contentEndPadding)
                 .padding(bottom = targetTitleBottom)
                 .graphicsLayer { clip = false },
@@ -1583,15 +1668,6 @@ fun QuietVinylApp(
         // ============================================================
         // 圖層 2.5：四層非對稱滾動同步歌詞（中大中小、獨立間距與粗細）
         // ============================================================
-        val previewLyricsData = remember(context) {
-            val verName = try {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.13.00"
-            } catch (_: Exception) {
-                "0.13.00"
-            }
-            LyricsRepository.previewLyrics(verName)
-        }
-        val activeLyrics = lyricsData ?: if (showCustomPanel) previewLyricsData else null
         val displayPositionMs = if (isDraggingSeek) {
             (dragProgressRatio * trackState.durationMs).toLong()
         } else {
@@ -1606,60 +1682,48 @@ fun QuietVinylApp(
         }
 
         var lastRenderedLyrics by remember { mutableStateOf<LyricsData?>(null) }
+        var lastRenderedLyricIndex by remember { mutableIntStateOf(1) }
         if (activeLyrics != null) {
             lastRenderedLyrics = activeLyrics
+            lastRenderedLyricIndex = activeLyricIndex
         }
-        val showLyricsLayer = tuning.lyricsEnabled && activeLyrics != null && !isSwitchingTrack
-        AnimatedVisibility(
-            visible = showLyricsLayer,
-            enter = fadeIn(tween(240)) +
-                slideInVertically(
-                    animationSpec = spring(dampingRatio = 0.64f, stiffness = 260f),
-                    initialOffsetY = { (it * 0.22f).toInt() }
-                ) +
-                scaleIn(
-                    initialScale = 0.94f,
-                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 260f)
-                ),
-            exit = fadeOut(tween(180)) +
-                slideOutVertically(
-                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 320f),
-                    targetOffsetY = { (it * 0.18f).toInt() }
-                ) +
-                scaleOut(
-                    targetScale = 0.95f,
-                    animationSpec = tween(180)
-                ),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .offset(x = shiftX + animatedLyricsOffsetX, y = shiftY)
-                .padding(start = contentStartPadding, end = contentEndPadding)
-                .padding(bottom = targetLyricsBottom)
-                .graphicsLayer { clip = false }
-        ) {
-            val renderLyrics = activeLyrics ?: lastRenderedLyrics
-            if (renderLyrics != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { clip = false },
-                    contentAlignment = BiasAlignment(horizontalBias = alignBias, verticalBias = 1f)
-                ) {
-                    SyncedLyricsOverlay(
-                        lyrics = renderLyrics,
-                        activeIndex = activeLyricIndex.coerceIn(0, (renderLyrics.lines.lastIndex).coerceAtLeast(0)),
-                        scale = animatedLyricsScale,
-                        baseAlpha = animatedLyricsAlpha,
-                        lineGapDp = tuning.lyricsLineGap,
-                        fontWeightValue = tuning.lyricsWeight,
-                        alignBias = alignBias,
-                        textAlign = textAlign,
-                        theme = theme,
-                        textShadow = textShadow,
-                        modifier = Modifier.widthIn(max = targetLyricsMaxWidth)
-                    )
-                }
+
+        val switchLyricsAlpha by animateFloatAsState(
+            targetValue = if (isSwitchingTrack) 0f else 1f,
+            animationSpec = tween(durationMillis = 180),
+            label = "switchLyricsAlpha"
+        )
+        val lyricsCombinedAlpha = (lyricsOpenProgress * switchLyricsAlpha).coerceIn(0f, 1f)
+        val shownLyrics = activeLyrics ?: lastRenderedLyrics
+
+        if (lyricsCombinedAlpha > 0.004f && shownLyrics != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .offset(x = shiftX + animatedBottomShiftX + animatedLyricsOffsetX, y = shiftY)
+                    .padding(start = contentStartPadding, end = contentEndPadding)
+                    .padding(bottom = targetLyricsBottom)
+                    .graphicsLayer {
+                        alpha = lyricsCombinedAlpha
+                        translationY = (1f - lyricsOpenProgress) * 20.dp.toPx()
+                        clip = false
+                    },
+                contentAlignment = BiasAlignment(horizontalBias = alignBias, verticalBias = 1f)
+            ) {
+                SyncedLyricsOverlay(
+                    lyrics = shownLyrics,
+                    activeIndex = if (activeLyrics != null) activeLyricIndex else lastRenderedLyricIndex,
+                    scale = animatedLyricsScale,
+                    baseAlpha = animatedLyricsAlpha,
+                    lineGapDp = tuning.lyricsLineGap,
+                    fontWeightValue = tuning.lyricsWeight,
+                    alignBias = alignBias,
+                    textAlign = textAlign,
+                    theme = theme,
+                    textShadow = textShadow,
+                    modifier = Modifier.widthIn(max = targetLyricsMaxWidth)
+                )
             }
         }
 
@@ -1670,7 +1734,7 @@ fun QuietVinylApp(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .offset(x = shiftX, y = shiftY)
+                .offset(x = shiftX + animatedBottomShiftX, y = shiftY)
                 .graphicsLayer {
                     alpha = controlsAlpha
                     compositingStrategy = if (controlsAlpha < 0.999f) {
@@ -1721,7 +1785,7 @@ fun QuietVinylApp(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .offset(x = shiftX, y = shiftY)
+                    .offset(x = shiftX + animatedBottomShiftX, y = shiftY)
                     .padding(start = contentStartPadding, end = contentEndPadding)
                     .padding(bottom = targetControlsBottom),
                 contentAlignment = BiasAlignment(horizontalBias = alignBias, verticalBias = 0f)
@@ -1845,7 +1909,10 @@ fun QuietVinylApp(
             }
         }
 
-        // 防燒屏相對亮度遮罩
+            }
+        }
+
+        // 防燒屏相對亮度遮罩（原生解析度全螢幕覆蓋）
         if (animatedDimAlpha > 0.005f) {
             Box(
                 modifier = Modifier
@@ -1868,8 +1935,11 @@ fun QuietVinylApp(
                 profileKey = profileKey,
                 tuning = tuning,
                 currentZoomAnchor = zoomedTuning.zoomAnchor,
-                screenWidthDp = maxWidth.value,
-                screenHeightDp = maxHeight.value,
+                screenWidthDp = realWidth.value,
+                screenHeightDp = realHeight.value,
+                stageWidthDp = stageWidthDp,
+                stageHeightDp = stageHeightDp,
+                isLyricsOpen = tuning.lyricsEnabled,
                 onSelectZoomAnchor = { anchor ->
                     LayoutStorage.save(prefs, zoomedProfileKey, zoomedTuning)
                     val restored = LayoutStorage.loadForAnchor(prefs, zoomedProfileKey, anchor)
@@ -1878,9 +1948,8 @@ fun QuietVinylApp(
                     if (!isZoomedMode) isZoomedMode = true
                 },
                 onUpdateTuning = { newTuning ->
-                    val synced = newTuning.syncActiveOffsetsToLyricsSlot()
-                    layoutTunings = layoutTunings + (profileKey to synced)
-                    LayoutStorage.save(prefs, profileKey, synced)
+                    layoutTunings = layoutTunings + (profileKey to newTuning)
+                    LayoutStorage.save(prefs, profileKey, newTuning)
                 },
                 onResetCategory = { category ->
                     val updated = LayoutStorage.resetCategory(

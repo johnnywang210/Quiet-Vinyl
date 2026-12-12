@@ -14,6 +14,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shadow
@@ -28,10 +31,8 @@ import androidx.compose.ui.unit.sp
 
 /**
  * 四層非對稱滾動同步歌詞：
- * - 上一句（-1）：中 0.76x、柔和半透明
- * - 正在唱（ 0）：大 1.00x、最長最粗（固定預留 2 行高度，長歌詞折行時整體舞台絕不變厚或往上擠壓）
- * - 下一句（+1）：中 0.76x、柔和半透明
- * - 下下句（+2）：小 0.56x、更淡（無上上句）
+ * - 外框固定預留主句 2 行高度（reservedStageH），任何時候總高度不變、絕不往上擠壓歌名或唱片
+ * - 內部由上往下緊湊排列：單行時依間距貼緊（多出的 1 行預留空間藏在最底部），折成 2 行時僅順滑往下推開下句
  */
 @Composable
 fun SyncedLyricsOverlay(
@@ -45,34 +46,39 @@ fun SyncedLyricsOverlay(
     textAlign: TextAlign,
     theme: VinylThemeColors,
     textShadow: Shadow?,
+    uiScale: Float = 1f,
     modifier: Modifier = Modifier
 ) {
     val safeScale = scale.coerceIn(0.60f, 1.60f)
+    val safeUiScale = uiScale.coerceIn(0.72f, 2.40f)
     val safeAlpha = baseAlpha.coerceIn(0f, 1f)
-    val gap = lineGapDp.coerceIn(0f, 36f)
+    val gap = lineGapDp.coerceIn(0f, 36f) * safeUiScale
     val mainWeight = FontWeight(fontWeightValue.coerceIn(300, 900))
     val subWeight = FontWeight((fontWeightValue - 200).coerceIn(200, 700))
 
-    val baseFontSp = 20f * safeScale
+    val baseFontSp = 20f * safeScale * safeUiScale
     val activeLineHeightSp = baseFontSp * 1.34f
     val singleLineHeightSp = baseFontSp * 1.42f
     val pivotX = ((alignBias + 1f) / 2f).coerceIn(0f, 1f)
 
-    // 主句固定預留完整兩行高度，單行時居中顯示、折成兩行時不撐高容器、不擠壓上方歌名或唱片
+    // 追蹤當前主句是否折成兩行，僅調整內部下句位置，不改變外框總高度
+    var isActiveTwoLine by remember(lyrics, activeIndex) { mutableStateOf(false) }
+
     val hPrev = baseFontSp * 1.24f * 0.76f
-    val hCurr = baseFontSp * 2.58f
+    val hCurrActual = baseFontSp * (if (isActiveTwoLine) 2.58f else 1.28f)
+    val hCurrReserved = baseFontSp * 2.58f
     val hNext = baseFontSp * 1.24f * 0.76f
     val hNext2 = baseFontSp * 1.24f * 0.56f
     val gapBottom = gap * 0.85f
 
     val yPrev = hPrev / 2f
-    val yCurr = hPrev + gap + hCurr / 2f
-    val yNext = hPrev + gap + hCurr + gap + hNext / 2f
-    val yNext2 = hPrev + gap + hCurr + gap + hNext + gapBottom + hNext2 / 2f
-    val totalStageH = hPrev + gap + hCurr + gap + hNext + gapBottom + hNext2
+    val yCurr = hPrev + gap + hCurrActual / 2f
+    val yNext = hPrev + gap + hCurrActual + gap + hNext / 2f
+    val yNext2 = hPrev + gap + hCurrActual + gap + hNext + gapBottom + hNext2 / 2f
+    val reservedStageH = hPrev + gap + hCurrReserved + gap + hNext + gapBottom + hNext2
 
     val animatedStageHeight by animateDpAsState(
-        targetValue = totalStageH.dp,
+        targetValue = reservedStageH.dp,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 280f),
         label = "lyricsStageH"
     )
@@ -100,7 +106,7 @@ fun SyncedLyricsOverlay(
                         rel == 0 -> yCurr.dp
                         rel == 1 -> yNext.dp
                         rel == 2 -> yNext2.dp
-                        else -> (totalStageH + hNext2 / 2f + gapBottom).dp
+                        else -> (reservedStageH + hNext2 / 2f + gapBottom).dp
                     }
 
                     val targetScale = when (rel) {
@@ -137,7 +143,6 @@ fun SyncedLyricsOverlay(
                         label = "lyricAlpha_$idx"
                     )
 
-                    // 預留足夠垂直高度與 clip = false，避免英文字母下緣 (g/y/p) 或柔影被切邊
                     val slotBoxHeight = (baseFontSp * 3.1f).dp
 
                     if (animAlpha > 0.004f) {
@@ -165,6 +170,11 @@ fun SyncedLyricsOverlay(
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = textAlign,
                                 style = TextStyle(shadow = textShadow),
+                                onTextLayout = { layoutResult ->
+                                    if (isActive) {
+                                        isActiveTwoLine = layoutResult.lineCount > 1
+                                    }
+                                },
                                 modifier = Modifier.padding(vertical = 2.dp)
                             )
                         }

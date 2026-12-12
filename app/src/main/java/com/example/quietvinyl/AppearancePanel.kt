@@ -160,7 +160,6 @@ fun AppearancePanel(
     val haptic = LocalHapticFeedback.current
     var activeTab by remember { mutableIntStateOf(0) }     // 0 = 背景, 1 = 盤面, 2 = 配色, 3 = 護屏
     var bgCategory by remember { mutableIntStateOf(0) }    // 0 = 質感, 1 = 取景
-    var dockAtTop by remember { mutableStateOf(false) }
     var activeScrubId by remember { mutableStateOf<String?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importInputText by remember { mutableStateOf("") }
@@ -195,18 +194,31 @@ fun AppearancePanel(
         else -> "護屏"
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 14.dp),
-        contentAlignment = if (dockAtTop) Alignment.TopCenter else Alignment.BottomCenter
+            .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
+        val isLandscapePanel = maxWidth > maxHeight && maxWidth >= 500.dp
+        var dockAtTop by remember(isLandscapePanel) { mutableStateOf(!isLandscapePanel) }
+        val panelAlign = if (isLandscapePanel) {
+            if (dockAtTop) Alignment.CenterStart else Alignment.CenterEnd
+        } else {
+            if (dockAtTop) Alignment.TopCenter else Alignment.BottomCenter
+        }
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(26.dp),
             color = panelBgColor,
             modifier = Modifier
+                .align(panelAlign)
+                .widthIn(
+                    max = if (isLandscapePanel) {
+                        (maxWidth.value * 0.36f).coerceIn(308f, 430f).dp
+                    } else {
+                        (maxWidth.value * 0.88f).coerceIn(332f, 420f).dp
+                    }
+                )
                 .fillMaxWidth()
-                .widthIn(max = 376.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -232,6 +244,7 @@ fun AppearancePanel(
                     PanelHeaderIconButtons(
                         dockAtTop = dockAtTop,
                         theme = theme,
+                        isHorizontalDock = isLandscapePanel,
                         onToggleDock = { if (!isScrubbing) dockAtTop = !dockAtTop },
                         onClose = { if (!isScrubbing) onClose() },
                         onReset = when (activeTab) {
@@ -545,23 +558,24 @@ fun AppearancePanel(
                                     fontWeight = FontWeight.Medium
                                 )
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(40.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
                                     DeadWaxMode.entries.forEach { mode ->
-                                        ExpressiveChip(
-                                            text = mode.label,
+                                        ExpressiveIconTab(
                                             selected = discStyle.deadWaxMode == mode.id,
                                             theme = theme,
-                                            horizontalPadding = 6.dp,
-                                            modifier = Modifier.weight(1f),
                                             onClick = {
                                                 if (!isScrubbing) {
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     onUpdateDiscStyle(discStyle.copy(deadWaxMode = mode.id))
                                                 }
                                             }
-                                        )
+                                        ) { iconColor ->
+                                            drawDeadWaxModeGlyph(mode, iconColor)
+                                        }
                                     }
                                 }
 
@@ -1130,6 +1144,57 @@ fun AppearancePanel(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 空白蠟區刻字模式（無 / 規格 / 曲長 / 自訂）Material 3 Expressive 純圖標
+ */
+private fun DrawScope.drawDeadWaxModeGlyph(mode: DeadWaxMode, color: Color) {
+    val sw = 1.75.dp.toPx()
+    val w = size.width
+    val h = size.height
+    val cx = w * 0.5f
+    val cy = h * 0.5f
+    when (mode) {
+        DeadWaxMode.NONE -> {
+            // 禁止圓環＋斜線
+            val r = size.minDimension * 0.35f
+            drawCircle(color, radius = r, center = Offset(cx, cy), style = Stroke(sw))
+            val d = r * 0.68f
+            drawLine(color, Offset(cx - d, cy - d), Offset(cx + d, cy + d), sw, StrokeCap.Round)
+        }
+        DeadWaxMode.SPEC -> {
+            // 唱片刻紋弧線＋軸心點（代表 33⅓ RPM 規格）
+            val rOut = size.minDimension * 0.39f
+            val rIn = size.minDimension * 0.24f
+            drawArc(color, startAngle = -145f, sweepAngle = 110f, useCenter = false, topLeft = Offset(cx - rOut, cy - rOut), size = Size(rOut * 2f, rOut * 2f), style = Stroke(sw, cap = StrokeCap.Round))
+            drawArc(color, startAngle = 35f, sweepAngle = 110f, useCenter = false, topLeft = Offset(cx - rOut, cy - rOut), size = Size(rOut * 2f, rOut * 2f), style = Stroke(sw, cap = StrokeCap.Round))
+            drawArc(color.copy(alpha = 0.65f), startAngle = -135f, sweepAngle = 90f, useCenter = false, topLeft = Offset(cx - rIn, cy - rIn), size = Size(rIn * 2f, rIn * 2f), style = Stroke(sw * 0.85f, cap = StrokeCap.Round))
+            drawArc(color.copy(alpha = 0.65f), startAngle = 45f, sweepAngle = 90f, useCenter = false, topLeft = Offset(cx - rIn, cy - rIn), size = Size(rIn * 2f, rIn * 2f), style = Stroke(sw * 0.85f, cap = StrokeCap.Round))
+            drawCircle(color, radius = 2.dp.toPx(), center = Offset(cx, cy))
+        }
+        DeadWaxMode.DURATION -> {
+            // 極簡時鐘（代表曲長）
+            val r = size.minDimension * 0.36f
+            drawCircle(color, radius = r, center = Offset(cx, cy), style = Stroke(sw))
+            drawLine(color, Offset(cx, cy), Offset(cx, cy - r * 0.56f), sw, StrokeCap.Round)
+            drawLine(color, Offset(cx, cy), Offset(cx + r * 0.44f, cy + r * 0.24f), sw, StrokeCap.Round)
+        }
+        DeadWaxMode.CUSTOM -> {
+            // 極簡刻字筆尖（代表自訂文字）
+            val p = Path().apply {
+                moveTo(w * 0.22f, h * 0.78f)
+                lineTo(w * 0.30f, h * 0.54f)
+                lineTo(w * 0.68f, h * 0.16f)
+                lineTo(w * 0.84f, h * 0.32f)
+                lineTo(w * 0.46f, h * 0.70f)
+                close()
+            }
+            drawPath(p, color = color.copy(alpha = 0.18f))
+            drawPath(p, color = color, style = Stroke(sw * 0.92f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawLine(color, Offset(w * 0.58f, h * 0.84f), Offset(w * 0.84f, h * 0.84f), sw, StrokeCap.Round)
         }
     }
 }
