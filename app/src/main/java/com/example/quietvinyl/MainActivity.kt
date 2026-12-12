@@ -184,6 +184,10 @@ fun QuietVinylApp(
     var selectedThemeId by remember {
         mutableStateOf(prefs.getString("theme_id", "dynamic") ?: "dynamic")
     }
+    var appLangMode by remember {
+        mutableStateOf(prefs.getString("app_lang", "system") ?: "system")
+    }
+    val appStrings = remember(appLangMode) { resolveAppStrings(appLangMode) }
     var layoutTunings by remember { mutableStateOf(LayoutStorage.loadAll(prefs)) }
     var bgConfig by remember { mutableStateOf(BackgroundStorage.load(prefs)) }
     var burnInConfig by remember { mutableStateOf(BurnInStorage.load(prefs)) }
@@ -197,7 +201,9 @@ fun QuietVinylApp(
     var previewJob by remember { mutableStateOf<Job?>(null) }
 
     if (!hasPermission) {
-        PermissionScreen(onRequestPermission)
+        CompositionLocalProvider(LocalAppStrings provides appStrings) {
+            PermissionScreen(onRequestPermission)
+        }
         return
     }
 
@@ -689,6 +695,7 @@ fun QuietVinylApp(
         lastTouchTime = System.currentTimeMillis()
     }
 
+    CompositionLocalProvider(LocalAppStrings provides appStrings) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -809,9 +816,9 @@ fun QuietVinylApp(
 
         val previewLyricsData = remember(context) {
             val verName = try {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.17.03"
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.18.00"
             } catch (_: Exception) {
-                "0.17.03"
+                "0.18.00"
             }
             LyricsRepository.previewLyrics(verName)
         }
@@ -1639,8 +1646,18 @@ fun QuietVinylApp(
                         horizontalAlignment = BiasAlignment.Horizontal(alignBias),
                         modifier = Modifier.graphicsLayer { clip = false }
                     ) {
+                        val displayTitle = when (visual.title) {
+                            WAITING_TITLE -> appStrings.waitingTitle
+                            "音樂播放中" -> appStrings.nowPlayingFallback
+                            else -> visual.title
+                        }
+                        val displayArtist = when (visual.artist) {
+                            WAITING_SUBTITLE -> appStrings.waitingSubtitle
+                            "音樂播放中" -> appStrings.nowPlayingFallback
+                            else -> visual.artist
+                        }
                         Text(
-                            text = visual.title,
+                            text = displayTitle,
                             color = theme.soft.copy(alpha = 0.96f),
                             fontSize = titleFontSizeSp.sp,
                             lineHeight = (titleFontSizeSp * 1.24f).sp,
@@ -1652,7 +1669,7 @@ fun QuietVinylApp(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = visual.artist,
+                            text = displayArtist,
                             color = theme.muted,
                             fontSize = artistFontSizeSp.sp,
                             maxLines = 1,
@@ -2066,9 +2083,15 @@ fun QuietVinylApp(
                         TurntableWidgetProvider.syncFromSystem(context, forceRender = true)
                     }
                     ok
+                },
+                appLangMode = appLangMode,
+                onSelectLanguage = { mode ->
+                    appLangMode = mode
+                    prefs.edit().putString("app_lang", mode).apply()
                 }
             )
         }
+    }
     }
 }
 

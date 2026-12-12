@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.quietvinyl"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1703
-        versionName = "0.17.03"
+        versionCode = 1800
+        versionName = "0.18.00"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

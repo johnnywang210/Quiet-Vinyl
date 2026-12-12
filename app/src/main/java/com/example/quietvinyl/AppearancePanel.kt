@@ -44,6 +44,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -154,11 +157,14 @@ fun AppearancePanel(
     onResetDiscStyle: () -> Unit = {},
     onExportPreset: () -> String = { "" },
     onImportPreset: (String) -> Boolean = { false },
+    appLangMode: String = "system",
+    onSelectLanguage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    var activeTab by remember { mutableIntStateOf(0) }     // 0 = 背景, 1 = 盤面, 2 = 配色, 3 = 護屏
+    val s = LocalAppStrings.current
+    var activeTab by remember { mutableIntStateOf(0) }     // 0 = 背景, 1 = 盤面, 2 = 配色, 3 = 護屏, 4 = 設定
     var bgCategory by remember { mutableIntStateOf(0) }    // 0 = 質感, 1 = 取景
     var activeScrubId by remember { mutableStateOf<String?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
@@ -188,10 +194,11 @@ fun AppearancePanel(
         ThemePresets.firstOrNull { it.id == selectedThemeId } ?: ThemePresets.first()
     }
     val tabTitle = when (activeTab) {
-        0 -> "背景"
-        1 -> "盤面"
-        2 -> "配色"
-        else -> "護屏"
+        0 -> s.tabBg
+        1 -> s.tabDisc
+        2 -> s.tabTheme
+        3 -> s.tabDisplay
+        else -> s.tabSettings
     }
 
     BoxWithConstraints(
@@ -300,6 +307,13 @@ fun AppearancePanel(
                                 activeTab = 3
                             }
                         }) { drawShieldGlyph(it) }
+
+                        ExpressiveIconTab(activeTab == 4, theme, {
+                            if (!isScrubbing) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeTab = 4
+                            }
+                        }) { drawSettingsGlyph(it) }
                     }
                 }
 
@@ -335,7 +349,7 @@ fun AppearancePanel(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
-                                            text = "專輯背景",
+                                            text = s.albumBackdrop,
                                             color = theme.soft,
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.SemiBold
@@ -365,14 +379,14 @@ fun AppearancePanel(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         ExpressiveChip(
-                                            text = "質感",
+                                            text = s.bgAtmosphere,
                                             selected = bgCategory == 0,
                                             theme = theme,
                                             modifier = Modifier.weight(1f),
                                             onClick = { if (!isScrubbing) bgCategory = 0 }
                                         )
                                         ExpressiveChip(
-                                            text = "取景比例",
+                                            text = s.bgFraming,
                                             selected = bgCategory == 1,
                                             theme = theme,
                                             modifier = Modifier.weight(1f),
@@ -384,10 +398,10 @@ fun AppearancePanel(
 
                                     if (bgCategory == 0) {
                                         ExpressiveSlider(
-                                            label = "模糊",
+                                            label = s.lblBlur,
                                             value = bgConfig.blurDp,
                                             range = 0f..100f,
-                                            valueText = if (bgConfig.blurDp < 1f) "無" else String.format(Locale.US, "%.0f", bgConfig.blurDp),
+                                            valueText = if (bgConfig.blurDp < 1f) s.unitOff else String.format(Locale.US, "%.0f", bgConfig.blurDp),
                                             theme = theme,
                                             activeScrubId = activeScrubId,
                                             hiddenAlpha = chromeAlpha,
@@ -397,7 +411,7 @@ fun AppearancePanel(
                                             onValueChange = { onUpdateBg(bgConfig.copy(blurDp = it)) }
                                         )
                                         ExpressiveSlider(
-                                            label = "暗度",
+                                            label = s.lblDimming,
                                             value = bgConfig.darkness,
                                             range = 0f..0.95f,
                                             valueText = String.format(Locale.US, "%.0f%%", bgConfig.darkness * 100f),
@@ -411,7 +425,7 @@ fun AppearancePanel(
                                         )
                                     } else {
                                         ExpressiveSlider(
-                                            label = "縮放",
+                                            label = s.lblZoom,
                                             value = bgConfig.zoom,
                                             range = 1.00f..2.60f,
                                             valueText = String.format(Locale.US, "%.2fx", bgConfig.zoom),
@@ -424,7 +438,7 @@ fun AppearancePanel(
                                             onValueChange = { onUpdateBg(bgConfig.copy(zoom = it)) }
                                         )
                                         ExpressiveSlider(
-                                            label = "左右",
+                                            label = s.lblHorizontal,
                                             value = bgConfig.panX,
                                             range = -1f..1f,
                                             valueText = String.format(Locale.US, "%+.0f%%", bgConfig.panX * 100f),
@@ -437,7 +451,7 @@ fun AppearancePanel(
                                             onValueChange = { onUpdateBg(bgConfig.copy(panX = it)) }
                                         )
                                         ExpressiveSlider(
-                                            label = "上下",
+                                            label = s.lblVertical,
                                             value = bgConfig.panY,
                                             range = -1f..1f,
                                             valueText = String.format(Locale.US, "%+.0f%%", bgConfig.panY * 100f),
@@ -453,7 +467,7 @@ fun AppearancePanel(
                                 } else {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "目前為純黑 OLED 模式，開啟後可將專輯封面設為毛玻璃背景",
+                                        text = s.bgOledHint,
                                         color = theme.soft.copy(alpha = 0.72f),
                                         fontSize = 11.5.sp,
                                         modifier = Modifier.graphicsLayer { alpha = chromeAlpha }
@@ -470,13 +484,13 @@ fun AppearancePanel(
                                 ) {
                                     Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                         Text(
-                                            text = "清晰專輯封面 (1000×1000)",
+                                            text = s.hdAlbumArt,
                                             color = theme.soft,
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Medium
                                         )
                                         Text(
-                                            text = if (hdArtEnabled) "已開啟外部高清封面；若與原版不同，關閉即切回" else "目前為系統原版封面；開啟可自動補抓高清圖",
+                                            text = if (hdArtEnabled) s.hdArtOnHint else s.hdArtOffHint,
                                             color = theme.muted,
                                             fontSize = 11.sp,
                                             lineHeight = 14.5.sp
@@ -510,7 +524,7 @@ fun AppearancePanel(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "黑膠盤面質感",
+                                        text = s.vinylFinish,
                                         color = theme.soft,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.SemiBold
@@ -519,7 +533,7 @@ fun AppearancePanel(
                                 }
 
                                 PanelToggleRow(
-                                    label = "對角光效微幅呼吸",
+                                    label = s.sheenBreath,
                                     checked = discStyle.sheenBreath,
                                     theme = theme
                                 ) {
@@ -530,7 +544,7 @@ fun AppearancePanel(
                                 }
 
                                 PanelToggleRow(
-                                    label = "半透明彩膠質感",
+                                    label = s.translucentVinyl,
                                     checked = discStyle.translucentVinyl,
                                     theme = theme
                                 ) {
@@ -541,7 +555,7 @@ fun AppearancePanel(
                                 }
 
                                 PanelToggleRow(
-                                    label = "空白蠟區收尾弧線",
+                                    label = s.deadWaxArc,
                                     checked = discStyle.deadWaxArc,
                                     theme = theme
                                 ) {
@@ -552,7 +566,7 @@ fun AppearancePanel(
                                 }
 
                                 Text(
-                                    text = "空白蠟區刻字",
+                                    text = s.deadWaxEtching,
                                     color = theme.soft.copy(alpha = 0.9f),
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium
@@ -603,7 +617,7 @@ fun AppearancePanel(
                                             ) {
                                                 if (discStyle.deadWaxCustom.isEmpty()) {
                                                     Text(
-                                                        text = "輸入刻字內容（如 QUIET VINYL）",
+                                                        text = s.deadWaxPlaceholder,
                                                         color = theme.muted.copy(alpha = 0.7f),
                                                         fontSize = 12.sp,
                                                         fontFamily = FontFamily.Monospace
@@ -623,7 +637,7 @@ fun AppearancePanel(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = "主題與玻璃色 · ${selectedPreset.label}",
+                                    text = "${s.themeHeaderPrefix}${s.themeLabel(selectedPreset)}",
                                     color = theme.soft,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -698,7 +712,7 @@ fun AppearancePanel(
                             }
                         }
 
-                        else -> {
+                        3 -> {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
                                     modifier = Modifier
@@ -712,7 +726,7 @@ fun AppearancePanel(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
-                                            text = "防燒屏保護",
+                                            text = s.burnInGuard,
                                             color = theme.soft,
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.SemiBold
@@ -731,7 +745,7 @@ fun AppearancePanel(
 
                                     if (burnInConfig.enabled) {
                                         Text(
-                                            text = if (isPreviewingBrightness) "恢復亮度" else "預覽 3 秒",
+                                            text = if (isPreviewingBrightness) s.restoreBrightness else s.preview3s,
                                             color = if (isPreviewingBrightness) OledBlack else theme.accent,
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -756,7 +770,7 @@ fun AppearancePanel(
                                     Spacer(modifier = Modifier.height(8.dp))
 
                                     ExpressiveSlider(
-                                        label = "亮度",
+                                        label = s.lblBrightness,
                                         value = burnInConfig.idleBrightness,
                                         range = 0.02f..0.85f,
                                         valueText = String.format(Locale.US, "%.0f%%", burnInConfig.idleBrightness * 100f),
@@ -774,7 +788,7 @@ fun AppearancePanel(
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Box(modifier = Modifier.graphicsLayer { alpha = chromeAlpha }) {
                                         PanelToggleRow(
-                                            label = "待機退回純黑背景",
+                                            label = s.pureBlackIdle,
                                             checked = burnInConfig.pureBlackIdle,
                                             theme = theme
                                         ) {
@@ -794,7 +808,7 @@ fun AppearancePanel(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     PanelToggleRow(
-                                        label = "純觀賞模式（隱藏按鍵／鎖定進度）",
+                                        label = s.pureViewMode,
                                         checked = pureViewEnabled,
                                         theme = theme
                                     ) {
@@ -836,7 +850,7 @@ fun AppearancePanel(
                                                         if (code.isNotEmpty()) {
                                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                                             cm?.setPrimaryClip(ClipData.newPlainText("Quiet Vinyl Preset", code))
-                                                            Toast.makeText(context, "已複製壓縮設定碼（QV2，雙端互通）", Toast.LENGTH_SHORT).show()
+                                                            Toast.makeText(context, s.toastPresetCopied, Toast.LENGTH_SHORT).show()
                                                         }
                                                     }
                                                 },
@@ -862,7 +876,7 @@ fun AppearancePanel(
                                                 )
                                             }
                                             Text(
-                                                text = "複製設定碼",
+                                                text = s.copyPresetCode,
                                                 color = theme.soft,
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.SemiBold
@@ -899,7 +913,7 @@ fun AppearancePanel(
                                                 drawLine(c, Offset(size.width * 0.20f, size.height * 0.86f), Offset(size.width * 0.80f, size.height * 0.86f), sw, StrokeCap.Round)
                                             }
                                             Text(
-                                                text = "匯入設定碼",
+                                                text = s.importPresetCode,
                                                 color = theme.soft,
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.SemiBold
@@ -909,15 +923,98 @@ fun AppearancePanel(
 
                                     Text(
                                         text = if (burnInConfig.enabled) {
-                                            "閒置 12 秒後統一壓低畫面亮度、隱藏控制列並啟用像素微移，防止 OLED 烙印且保留色彩原貌"
+                                            s.burnInOnHint
                                         } else {
-                                            "已關閉防燒屏：維持完整亮度與常駐顯示，適合當作桌搭擺設"
+                                            s.burnInOffHint
                                         },
                                         color = theme.muted,
                                         fontSize = 11.sp,
                                         lineHeight = 15.5.sp
                                     )
                                 }
+                            }
+                        }
+
+                        else -> {
+                            // 設定分頁（語言選擇等全域偏好）
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = s.settingsLanguageTitle,
+                                    color = theme.soft.copy(alpha = 0.92f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    val langOptions = listOf(
+                                        "system" to s.langSystem,
+                                        "zh" to s.langZh,
+                                        "en" to s.langEn
+                                    )
+                                    langOptions.forEach { (modeId, labelText) ->
+                                        val isSelected = appLangMode == modeId
+                                        val btnInter = remember { MutableInteractionSource() }
+                                        val btnPressed by btnInter.collectIsPressedAsState()
+                                        val btnScale by animateFloatAsState(
+                                            targetValue = if (btnPressed) 0.93f else 1f,
+                                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                            label = "langScale_$modeId"
+                                        )
+                                        val btnCorner by animateDpAsState(
+                                            targetValue = if (isSelected) 21.dp else 13.dp,
+                                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                            label = "langCorner_$modeId"
+                                        )
+                                        val btnBg by animateColorAsState(
+                                            targetValue = if (isSelected) theme.accent else theme.trackBg,
+                                            animationSpec = tween(200),
+                                            label = "langBg_$modeId"
+                                        )
+                                        val btnFg by animateColorAsState(
+                                            targetValue = if (isSelected) OledBlack else theme.soft.copy(alpha = 0.85f),
+                                            animationSpec = tween(200),
+                                            label = "langFg_$modeId"
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(if (isSelected) 1.18f else 1f)
+                                                .fillMaxHeight()
+                                                .scale(btnScale)
+                                                .clip(RoundedCornerShape(btnCorner))
+                                                .background(btnBg)
+                                                .clickable(interactionSource = btnInter, indication = null) {
+                                                    if (!isScrubbing) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onSelectLanguage(modeId)
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = labelText,
+                                                color = btnFg,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = s.settingsLanguageHint,
+                                    color = theme.muted,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.5.sp
+                                )
                             }
                         }
                     }
@@ -974,13 +1071,13 @@ fun AppearancePanel(
                             }
                             Column {
                                 Text(
-                                    text = "匯入設定碼",
+                                    text = s.importPresetCode,
                                     color = theme.soft,
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "支援 QV2 壓縮短碼，安卓與網頁互通",
+                                    text = s.importSubtitle,
                                     color = theme.muted,
                                     fontSize = 11.sp
                                 )
@@ -1008,7 +1105,7 @@ fun AppearancePanel(
                                     if (clipText.isNotBlank()) {
                                         importInputText = clipText
                                     } else {
-                                        Toast.makeText(context, "剪貼簿目前沒有文字", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, s.toastClipboardEmpty, Toast.LENGTH_SHORT).show()
                                     }
                                 },
                             contentAlignment = Alignment.Center
@@ -1057,7 +1154,7 @@ fun AppearancePanel(
                             ) {
                                 if (importInputText.isEmpty()) {
                                     Text(
-                                        text = "貼上 QV2:... 或 QV1:... 設定碼",
+                                        text = s.importPlaceholder,
                                         color = theme.muted.copy(alpha = 0.68f),
                                         fontSize = 12.sp,
                                         fontFamily = FontFamily.Monospace
@@ -1122,7 +1219,7 @@ fun AppearancePanel(
                                     showImportDialog = false
                                     Toast.makeText(
                                         context,
-                                        if (ok) "已成功匯入全部排版與外觀設定" else "設定碼格式無效，請確認完整複製",
+                                        if (ok) s.toastImportOk else s.toastImportFail,
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 },
@@ -1196,5 +1293,36 @@ private fun DrawScope.drawDeadWaxModeGlyph(mode: DeadWaxMode, color: Color) {
             drawPath(p, color = color, style = Stroke(sw * 0.92f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             drawLine(color, Offset(w * 0.58f, h * 0.84f), Offset(w * 0.84f, h * 0.84f), sw, StrokeCap.Round)
         }
+    }
+}
+
+/**
+ * 設定分頁極簡齒輪圖標（Material 3 Expressive 風格）
+ */
+private fun DrawScope.drawSettingsGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val cx = w * 0.5f
+    val cy = h * 0.5f
+    val rRing = size.minDimension * 0.25f
+    val rToothIn = size.minDimension * 0.30f
+    val rToothOut = size.minDimension * 0.42f
+    val sw = 2.0.dp.toPx()
+
+    drawCircle(
+        color = color,
+        radius = rRing,
+        center = Offset(cx, cy),
+        style = Stroke(width = sw)
+    )
+    for (k in 0 until 8) {
+        val a = k * (PI.toFloat() / 4f)
+        drawLine(
+            color = color,
+            start = Offset(cx + cos(a) * rToothIn, cy + sin(a) * rToothIn),
+            end = Offset(cx + cos(a) * rToothOut, cy + sin(a) * rToothOut),
+            strokeWidth = 2.3.dp.toPx(),
+            cap = StrokeCap.Round
+        )
     }
 }

@@ -787,6 +787,7 @@ fun CustomizationPanel(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val s = LocalAppStrings.current
     val isLandscapePanel = screenWidthDp > screenHeightDp && screenWidthDp >= 500f
     var layoutCategory by remember { mutableIntStateOf(0) } // 0=唱片, 1=唱臂, 2=歌名, 3=按鍵/進度, 4=歌詞, 5=互動
     var dockAtTop by remember(isLandscapePanel) { mutableStateOf(!isLandscapePanel) }
@@ -902,12 +903,12 @@ fun CustomizationPanel(
     val lyricsMaxX = (stageW * 0.48f).coerceAtLeast(90f)
 
     val catName = when (layoutCategory) {
-        0 -> "唱片"
-        1 -> "唱臂"
-        2 -> "歌名"
-        3 -> if (controlsHidden) "進度" else "按鍵"
-        4 -> "歌詞"
-        else -> "互動"
+        0 -> s.catDisc
+        1 -> s.catTonearm
+        2 -> s.catTitle
+        3 -> if (controlsHidden) s.catProgress else s.catControls
+        4 -> s.catLyrics
+        else -> s.catGestures
     }
 
     val panelAlign = if (isLandscapePanel) {
@@ -950,9 +951,11 @@ fun CustomizationPanel(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     val titleLabel = if (profileKey.isZoomed) {
-                        "$catName · ${profileKey.displayName}（${ZoomAnchor.fromId(currentZoomAnchor).label}）"
+                        val aLbl = s.anchorLabel(ZoomAnchor.fromId(currentZoomAnchor))
+                        if (s.isEnglish) "$catName · ${s.profileName(profileKey)} ($aLbl)"
+                        else "$catName · ${s.profileName(profileKey)}（$aLbl）"
                     } else {
-                        "$catName · ${profileKey.displayName}"
+                        "$catName · ${s.profileName(profileKey)}"
                     }
                     Text(
                         text = titleLabel,
@@ -1085,7 +1088,7 @@ fun CustomizationPanel(
                             }
 
                             ExpressiveSlider(
-                                label = "大小",
+                                label = s.lblSize,
                                 value = tuning.discScale,
                                 range = 0.40f..1.80f,
                                 valueText = String.format(Locale.US, "%.2fx", tuning.discScale),
@@ -1098,7 +1101,7 @@ fun CustomizationPanel(
                                 onValueChange = { onUpdateTuning(tuning.copy(discScale = it)) }
                             )
                             ExpressiveSlider(
-                                label = "左右",
+                                label = s.lblHorizontal,
                                 value = tuning.discOffsetX,
                                 range = -discMaxX..discMaxX,
                                 valueText = String.format(Locale.US, "%+.0f", tuning.discOffsetX),
@@ -1111,7 +1114,7 @@ fun CustomizationPanel(
                                 onValueChange = { onUpdateTuning(tuning.copy(discOffsetX = it)) }
                             )
                             ExpressiveSlider(
-                                label = "上下",
+                                label = s.lblVertical,
                                 value = tuning.discOffsetY,
                                 range = -discMaxY..discMaxY,
                                 valueText = String.format(Locale.US, "%+.0f", tuning.discOffsetY),
@@ -1130,7 +1133,7 @@ fun CustomizationPanel(
                         1 -> {
                             Box(modifier = Modifier.graphicsLayer { alpha = chromeAlpha }) {
                                 PanelToggleRow(
-                                    label = "顯示極簡唱臂",
+                                    label = s.toggleTonearm,
                                     checked = tuning.tonearmEnabled,
                                     theme = theme
                                 ) {
@@ -1141,7 +1144,7 @@ fun CustomizationPanel(
                                 }
                             }
                             ExpressiveSlider(
-                                label = "角度",
+                                label = s.lblAngle,
                                 value = tuning.tonearmAngleDeg,
                                 range = 0f..360f,
                                 valueText = String.format(Locale.US, "%.0f°", tuning.tonearmAngleDeg),
@@ -1154,7 +1157,7 @@ fun CustomizationPanel(
                                 onValueChange = { onUpdateTuning(tuning.copy(tonearmAngleDeg = it)) }
                             )
                             ExpressiveSlider(
-                                label = "大小",
+                                label = s.lblSize,
                                 value = tuning.tonearmScale,
                                 range = 0.50f..1.60f,
                                 valueText = String.format(Locale.US, "%.2fx", tuning.tonearmScale),
@@ -1170,7 +1173,7 @@ fun CustomizationPanel(
 
                         2 -> {
                             ExpressiveSlider(
-                                label = "上下",
+                                label = s.lblVertical,
                                 value = tuning.titleOffsetY,
                                 range = titleMinY..titleMaxY,
                                 valueText = String.format(Locale.US, "%+.0f", tuning.titleOffsetY),
@@ -1183,7 +1186,7 @@ fun CustomizationPanel(
                                 onValueChange = { onUpdateTuning(tuning.copy(titleOffsetY = it)) }
                             )
                             ExpressiveSlider(
-                                label = "大小",
+                                label = s.lblSize,
                                 value = tuning.titleScale,
                                 range = 0.55f..1.80f,
                                 valueText = String.format(Locale.US, "%.2fx", tuning.titleScale),
@@ -1196,7 +1199,7 @@ fun CustomizationPanel(
                                 onValueChange = { onUpdateTuning(tuning.copy(titleScale = it)) }
                             )
                             ExpressiveSlider(
-                                label = "邊距",
+                                label = s.lblMargin,
                                 value = tuning.marginOffsetX,
                                 range = marginMinX..marginMaxX,
                                 valueText = String.format(Locale.US, "%+.0f", tuning.marginOffsetX),
@@ -1225,7 +1228,7 @@ fun CustomizationPanel(
                             }
                             // 第二行：上下圖標 + 進度條上下滑桿
                             ExpressiveSlider(
-                                label = "進度條上下",
+                                label = s.lblSeekY,
                                 value = tuning.seekOffsetY,
                                 range = seekMinY..seekMaxY,
                                 valueText = String.format(Locale.US, "%+.0f", tuning.seekOffsetY),
@@ -1240,7 +1243,7 @@ fun CustomizationPanel(
                             )
                             // 第三行：大小圖標 + 進度條大小滑桿
                             ExpressiveSlider(
-                                label = "進度條大小",
+                                label = s.lblSeekW,
                                 value = tuning.seekWidthScale,
                                 range = 0.30f..1.60f,
                                 valueText = String.format(Locale.US, "%.2fx", tuning.seekWidthScale),
@@ -1268,7 +1271,7 @@ fun CustomizationPanel(
                                 }
                                 // 第五行：上下圖標 + 按鈕上下滑桿
                                 ExpressiveSlider(
-                                    label = "按鍵上下",
+                                    label = s.lblCtrlY,
                                     value = tuning.controlsOffsetY,
                                     range = ctrlMinY..ctrlMaxY,
                                     valueText = String.format(Locale.US, "%+.0f", tuning.controlsOffsetY),
@@ -1283,7 +1286,7 @@ fun CustomizationPanel(
                                 )
                                 // 第六行：大小圖標 + 按鈕大小滑桿
                                 ExpressiveSlider(
-                                    label = "按鍵大小",
+                                    label = s.lblCtrlScale,
                                     value = tuning.controlsScale,
                                     range = 0.65f..1.50f,
                                     valueText = String.format(Locale.US, "%.2fx", tuning.controlsScale),
@@ -1302,7 +1305,7 @@ fun CustomizationPanel(
                         4 -> {
                             Box(modifier = Modifier.graphicsLayer { alpha = chromeAlpha }) {
                                 PanelToggleRow(
-                                    label = "顯示同步歌詞",
+                                    label = s.toggleLyrics,
                                     checked = tuning.lyricsEnabled,
                                     theme = theme
                                 ) {
@@ -1314,7 +1317,7 @@ fun CustomizationPanel(
                             }
                             if (tuning.lyricsEnabled) {
                                 ExpressiveSlider(
-                                    label = "透明",
+                                    label = s.lblOpacity,
                                     value = tuning.lyricsAlpha,
                                     range = 0.05f..1.00f,
                                     valueText = String.format(Locale.US, "%.0f%%", tuning.lyricsAlpha * 100f),
@@ -1327,7 +1330,7 @@ fun CustomizationPanel(
                                     onValueChange = { onUpdateTuning(tuning.copy(lyricsAlpha = it)) }
                                 )
                                 ExpressiveSlider(
-                                    label = "大小",
+                                    label = s.lblSize,
                                     value = tuning.lyricsScale,
                                     range = 0.60f..1.60f,
                                     valueText = String.format(Locale.US, "%.2fx", tuning.lyricsScale),
@@ -1340,7 +1343,7 @@ fun CustomizationPanel(
                                     onValueChange = { onUpdateTuning(tuning.copy(lyricsScale = it)) }
                                 )
                                 ExpressiveSlider(
-                                    label = "間距",
+                                    label = s.lblLineGap,
                                     value = tuning.lyricsLineGap,
                                     range = 0f..36f,
                                     valueText = String.format(Locale.US, "%.0fdp", tuning.lyricsLineGap),
@@ -1353,7 +1356,7 @@ fun CustomizationPanel(
                                     onValueChange = { onUpdateTuning(tuning.copy(lyricsLineGap = it.roundToInt().toFloat())) }
                                 )
                                 ExpressiveSlider(
-                                    label = "粗細",
+                                    label = s.lblWeight,
                                     value = tuning.lyricsWeight.toFloat(),
                                     range = 300f..900f,
                                     valueText = "${tuning.lyricsWeight}",
@@ -1366,7 +1369,7 @@ fun CustomizationPanel(
                                     onValueChange = { onUpdateTuning(tuning.copy(lyricsWeight = it.roundToInt().coerceIn(300, 900))) }
                                 )
                                 ExpressiveSlider(
-                                    label = "左右",
+                                    label = s.lblHorizontal,
                                     value = tuning.lyricsOffsetX,
                                     range = -lyricsMaxX..lyricsMaxX,
                                     valueText = String.format(Locale.US, "%+.0f", tuning.lyricsOffsetX),
@@ -1379,7 +1382,7 @@ fun CustomizationPanel(
                                     onValueChange = { onUpdateTuning(tuning.copy(lyricsOffsetX = it)) }
                                 )
                                 ExpressiveSlider(
-                                    label = "上下",
+                                    label = s.lblVertical,
                                     value = tuning.lyricsOffsetY,
                                     range = lyricsMinY..lyricsMaxY,
                                     valueText = String.format(Locale.US, "%+.0f", tuning.lyricsOffsetY),
@@ -1397,7 +1400,7 @@ fun CustomizationPanel(
                         else -> {
                             Box(modifier = Modifier.graphicsLayer { alpha = chromeAlpha }) {
                                 PanelToggleRow(
-                                    label = "搓唱片調進度（DJ 轉盤手感）",
+                                    label = s.toggleDiscScrub,
                                     checked = gestureConfig.discScrubEnabled,
                                     theme = theme
                                 ) {
@@ -1409,10 +1412,10 @@ fun CustomizationPanel(
                             }
                             if (gestureConfig.discScrubEnabled) {
                                 ExpressiveSlider(
-                                    label = "圈速",
+                                    label = s.lblScrubSpeed,
                                     value = gestureConfig.discScrubSecPerRev.toFloat(),
                                     range = 10f..60f,
-                                    valueText = "${gestureConfig.discScrubSecPerRev}秒",
+                                    valueText = "${gestureConfig.discScrubSecPerRev}${s.unitSec}",
                                     theme = theme,
                                     activeScrubId = activeScrubId,
                                     hiddenAlpha = chromeAlpha,
@@ -1431,7 +1434,7 @@ fun CustomizationPanel(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 PanelToggleRow(
-                                    label = "拖曳唱臂調進度（真實黑膠落針）",
+                                    label = s.toggleTonearmScrub,
                                     checked = gestureConfig.tonearmScrubEnabled,
                                     theme = theme
                                 ) {
@@ -1441,7 +1444,7 @@ fun CustomizationPanel(
                                     }
                                 }
                                 PanelToggleRow(
-                                    label = "落針與搓碟微觸覺回饋",
+                                    label = s.toggleHaptics,
                                     checked = gestureConfig.hapticsEnabled,
                                     theme = theme
                                 ) {
@@ -1457,7 +1460,7 @@ fun CustomizationPanel(
                             if (gestureConfig.hapticsEnabled) {
                                 var lastHapticPreviewMs by remember { mutableLongStateOf(0L) }
                                 ExpressiveSlider(
-                                    label = "震度",
+                                    label = s.lblHaptics,
                                     value = gestureConfig.hapticStrength.toFloat(),
                                     range = 10f..100f,
                                     valueText = "${gestureConfig.hapticStrength}%",
@@ -1480,7 +1483,7 @@ fun CustomizationPanel(
                                 )
                             }
                             Text(
-                                text = "在唱片畫圓滑動可快轉／倒帶，抓著唱臂內外滑動可直接落針跳轉；皆於放手時送出進度，不影響長按放大與唱臂設定",
+                                text = s.gestureHint,
                                 color = theme.muted,
                                 fontSize = 11.sp,
                                 lineHeight = 15.5.sp,
@@ -1795,12 +1798,15 @@ internal fun ExpressiveSlider(
         val displayScale = if (isNormalizedPercent) 100f else 1f
         val isDecimalUnit = valueText.endsWith("x") ||
                 (!isNormalizedPercent && (range.endInclusive - range.start) <= 5f)
+        val s = LocalAppStrings.current
         val unitSuffix = when {
             valueText.endsWith("%") -> "%"
             valueText.endsWith("x") -> "x"
             valueText.endsWith("°") -> "°"
+            valueText.endsWith("dp") -> "dp"
             valueText.endsWith("px") -> "px"
             valueText.endsWith("秒") -> "秒"
+            valueText.endsWith("s") -> "s"
             else -> ""
         }
         val displayMin = range.start * displayScale
@@ -1868,8 +1874,10 @@ internal fun ExpressiveSlider(
                     .replace("%", "")
                     .replace("x", "", ignoreCase = true)
                     .replace("°", "")
+                    .replace("dp", "", ignoreCase = true)
                     .replace("px", "", ignoreCase = true)
                     .replace("秒", "")
+                    .replace("s", "", ignoreCase = true)
                     .trim()
                 val parsed = cleaned.toFloatOrNull()
                 if (parsed != null) {
@@ -1887,7 +1895,7 @@ internal fun ExpressiveSlider(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
 
-            val rangeHint = "範圍：${formatInputNum(displayMin)} ~ ${formatInputNum(displayMax)}$unitSuffix"
+            val rangeHint = "${s.rangePrefix}${formatInputNum(displayMin)} ~ ${formatInputNum(displayMax)}$unitSuffix"
 
             Dialog(onDismissRequest = { showInputDialog = false }) {
                 Surface(
@@ -2632,7 +2640,7 @@ internal fun DrawScope.drawSliderGlyph(label: String, color: Color) {
     val cx = w * 0.5f
     val cy = h * 0.5f
     when (label) {
-        "大小", "縮放", "鍵縮放", "進度條大小", "按鍵大小", "寬度", "條寬度" -> {
+        "大小", "縮放", "鍵縮放", "進度條大小", "按鍵大小", "寬度", "條寬度", "Size", "Zoom", "Bar Width", "Controls Scale" -> {
             // 對角雙向縮放箭頭
             drawLine(color, Offset(w * 0.22f, h * 0.78f), Offset(w * 0.78f, h * 0.22f), sw, StrokeCap.Round)
             val p1 = Path().apply {
@@ -2648,7 +2656,7 @@ internal fun DrawScope.drawSliderGlyph(label: String, color: Color) {
             drawPath(p1, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
             drawPath(p2, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
-        "左右" -> {
+        "左右", "Horizontal" -> {
             // 水平雙向箭頭
             drawLine(color, Offset(w * 0.16f, cy), Offset(w * 0.84f, cy), sw, StrokeCap.Round)
             val p1 = Path().apply {
@@ -2660,7 +2668,7 @@ internal fun DrawScope.drawSliderGlyph(label: String, color: Color) {
             drawPath(p1, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
             drawPath(p2, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
-        "上下", "鍵上下", "進度條上下", "按鍵上下", "條上下" -> {
+        "上下", "鍵上下", "進度條上下", "按鍵上下", "條上下", "Vertical", "Bar Position", "Controls Position" -> {
             // 垂直雙向箭頭
             drawLine(color, Offset(cx, h * 0.16f), Offset(cx, h * 0.84f), sw, StrokeCap.Round)
             val p1 = Path().apply {
@@ -2672,12 +2680,12 @@ internal fun DrawScope.drawSliderGlyph(label: String, color: Color) {
             drawPath(p1, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
             drawPath(p2, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
-        "角度" -> {
+        "角度", "Angle" -> {
             val r = size.minDimension * 0.36f
             drawArc(color, -40f, 260f, false, Offset(cx - r, cy - r), Size(r * 2f, r * 2f), style = Stroke(sw, cap = StrokeCap.Round))
             drawCircle(color, 1.8.dp.toPx(), Offset(cx, cy))
         }
-        "邊距" -> {
+        "邊距", "Margin" -> {
             drawLine(color, Offset(w * 0.18f, h * 0.20f), Offset(w * 0.18f, h * 0.80f), sw, StrokeCap.Round)
             drawLine(color, Offset(w * 0.36f, cy), Offset(w * 0.84f, cy), sw, StrokeCap.Round)
             val p = Path().apply {
@@ -2685,27 +2693,27 @@ internal fun DrawScope.drawSliderGlyph(label: String, color: Color) {
             }
             drawPath(p, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
-        "透明" -> {
+        "透明", "Opacity" -> {
             val r = size.minDimension * 0.34f
             drawCircle(color.copy(alpha = 0.35f), r, Offset(cx - r * 0.25f, cy))
             drawCircle(color, r, Offset(cx + r * 0.25f, cy), style = Stroke(sw))
         }
-        "間距" -> {
+        "間距", "Line Gap" -> {
             drawLine(color, Offset(w * 0.18f, h * 0.24f), Offset(w * 0.82f, h * 0.24f), sw, StrokeCap.Round)
             drawLine(color, Offset(w * 0.18f, h * 0.76f), Offset(w * 0.82f, h * 0.76f), sw, StrokeCap.Round)
             drawLine(color.copy(alpha = 0.65f), Offset(cx, h * 0.38f), Offset(cx, h * 0.62f), sw, StrokeCap.Round)
         }
-        "粗細" -> {
+        "粗細", "Weight" -> {
             drawLine(color.copy(alpha = 0.5f), Offset(w * 0.20f, h * 0.32f), Offset(w * 0.80f, h * 0.32f), 1.1.dp.toPx(), StrokeCap.Round)
             drawLine(color, Offset(w * 0.20f, h * 0.68f), Offset(w * 0.80f, h * 0.68f), 2.8.dp.toPx(), StrokeCap.Round)
         }
-        "圈速" -> {
+        "圈速", "Scrub Speed" -> {
             val r = size.minDimension * 0.36f
             drawCircle(color.copy(alpha = 0.55f), r, Offset(cx, cy), style = Stroke(sw))
             drawLine(color, Offset(cx, cy), Offset(cx + r * 0.55f, cy - r * 0.45f), sw, StrokeCap.Round)
             drawCircle(color, 1.5.dp.toPx(), Offset(cx, cy))
         }
-        "震度" -> {
+        "震度", "Haptics" -> {
             val p = Path().apply {
                 moveTo(w * 0.14f, cy)
                 lineTo(w * 0.32f, h * 0.24f)
@@ -2715,17 +2723,17 @@ internal fun DrawScope.drawSliderGlyph(label: String, color: Color) {
             }
             drawPath(p, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
-        "模糊" -> {
+        "模糊", "Blur" -> {
             drawCircle(color.copy(alpha = 0.25f), size.minDimension * 0.40f, Offset(cx, cy))
             drawCircle(color.copy(alpha = 0.55f), size.minDimension * 0.25f, Offset(cx, cy))
             drawCircle(color, size.minDimension * 0.12f, Offset(cx, cy))
         }
-        "暗度" -> {
+        "暗度", "Dimming" -> {
             val r = size.minDimension * 0.34f
             drawCircle(color, r, Offset(cx, cy), style = Stroke(sw))
             drawArc(color, -90f, 180f, true, Offset(cx - r, cy - r), Size(r * 2f, r * 2f))
         }
-        "亮度" -> {
+        "亮度", "Idle Brightness" -> {
             val r = size.minDimension * 0.19f
             drawCircle(color, r, Offset(cx, cy), style = Stroke(sw))
             for (k in 0 until 8) {
