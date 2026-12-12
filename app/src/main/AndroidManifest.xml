@@ -33,6 +33,7 @@
         </service>
         <receiver
             android:name=".VinylWidgetProvider"
+            android:label="純黑膠"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -50,6 +51,7 @@
         </activity>
         <receiver
             android:name=".TurntableWidgetProvider"
+            android:label="極簡唱片機"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

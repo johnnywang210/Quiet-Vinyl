@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/widget_quiet_vinyl"
+    android:previewImage="@drawable/widget_preview_vinyl"
+    android:previewLayout="@layout/widget_preview_vinyl"
     android:configure="com.example.quietvinyl.VinylWidgetConfigActivity"
     android:widgetFeatures="reconfigurable"
     android:minWidth="110dp"
