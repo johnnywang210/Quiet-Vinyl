@@ -2,6 +2,7 @@ package com.example.quietvinyl
 
 import android.app.Activity
 import android.appwidget.AppWidgetManager
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -182,7 +183,7 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                     label = "previewScale"
                 )
 
-                // 與桌面小組件同步起始角度：暫停時原地定格，繼續播放時從停住的角度順接旋轉
+                // 與桌面小工具同步起始角度：暫停時原地定格，繼續播放時從停住的角度順接旋轉
                 var sheenAngle by remember {
                     mutableFloatStateOf(
                         WidgetSheenHelper.currentAngleDeg(
@@ -205,6 +206,11 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                     }
                 }
 
+                val s = remember {
+                    val appPrefs = getSharedPreferences("quiet_vinyl_prefs", Context.MODE_PRIVATE)
+                    resolveAppStrings(appPrefs.getString("app_lang", "system") ?: "system")
+                }
+
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = cs.background
@@ -216,7 +222,7 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                             .padding(horizontal = 20.dp, vertical = 14.dp)
                     ) {
                         Text(
-                            text = if (isTurntableWidget) "唱片機外觀" else "小組件外觀",
+                            text = if (isTurntableWidget) s.widgetTurntableTitle else s.widgetVinylTitle,
                             color = cs.onSurface,
                             fontSize = 28.sp,
                             fontWeight = FontWeight.Bold,
@@ -353,7 +359,7 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                                     ) {
                                         TurntableFormFactor.entries.forEach { ff ->
                                             FlatSegmentTab(
-                                                label = ff.label,
+                                                label = s.formFactorLabel(ff),
                                                 selected = previewFormFactor == ff,
                                                 horizontalPad = 9,
                                                 onClick = {
@@ -422,7 +428,7 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     FlatSegmentTab(
-                                        label = "播放中",
+                                        label = s.widgetPlaying,
                                         selected = previewPlaying,
                                         onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -430,7 +436,7 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                                         }
                                     )
                                     FlatSegmentTab(
-                                        label = "已暫停",
+                                        label = s.widgetPaused,
                                         selected = !previewPlaying,
                                         onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -486,7 +492,7 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                             if (isTurntableWidget) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     FlatM3SliderRow(
-                                        title = "機身透明度",
+                                        title = s.widgetChassisAlpha,
                                         valuePercent = config.chassisAlphaPercent,
                                         containerColor = surfaceContainer,
                                         shape = RoundedCornerShape(
@@ -504,7 +510,7 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                                     )
 
                                     FlatM3SliderRow(
-                                        title = "按鈕透明度",
+                                        title = s.widgetButtonAlpha,
                                         valuePercent = config.buttonAlphaPercent,
                                         containerColor = surfaceContainer,
                                         shape = RoundedCornerShape(
@@ -526,7 +532,7 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                             // 開關群組
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 FlatM3ToggleRow(
-                                    title = "旋轉反光",
+                                    title = s.widgetSheen,
                                     checked = config.showSheen,
                                     containerColor = surfaceContainer,
                                     shape = RoundedCornerShape(
@@ -542,7 +548,7 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                                 )
 
                                 FlatM3ToggleRow(
-                                    title = "暫停時隱藏唱片",
+                                    title = s.widgetHideWhenPaused,
                                     checked = config.hideDiscWhenPaused,
                                     containerColor = surfaceContainer,
                                     shape = RoundedCornerShape(
@@ -587,7 +593,7 @@ class VinylWidgetConfigActivity : ComponentActivity() {
                             )
                         ) {
                             Text(
-                                text = "套用",
+                                text = s.widgetApply,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
                             )

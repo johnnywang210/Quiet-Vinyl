@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.LruCache
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -196,7 +197,10 @@ fun QuietVinylApp(
     var pureViewEnabled by remember { mutableStateOf(PureViewStorage.load(prefs)) }
 
     var showCustomPanel by remember { mutableStateOf(false) }       // 長按歌名：排版工作台
-    var showAppearancePanel by remember { mutableStateOf(false) }   // 長按唱臂：外觀與護屏
+    var showAppearancePanel by remember { mutableStateOf(false) }   // 長按唱臂：外觀與護螢幕
+    var showGuideDialog by remember {
+        mutableStateOf(!prefs.getBoolean("has_seen_guide_v1", false))
+    }
     var isPreviewingBrightness by remember { mutableStateOf(false) }
     var previewJob by remember { mutableStateOf<Job?>(null) }
 
@@ -417,15 +421,15 @@ fun QuietVinylApp(
     var hdArtEnabled by remember {
         mutableStateOf(prefs.getBoolean("hd_art_enabled", true))
     }
-    val originalArtCache = remember { HashMap<String, CachedArt>() }
+    val originalArtCache = remember { LruCache<String, CachedArt>(16) }
 
-    // 1.6 背景無縫升級 1000x1000 高清封面（支援開關即時切回原版）
+    // 1.6 背景無縫升級 1000x1000 高畫質封面（支援開關即時切回原版）
     LaunchedEffect(trackState.trackKey, hdArtEnabled) {
         if (trackState.title == WAITING_TITLE) return@LaunchedEffect
         val targetKey = trackState.trackKey
 
         if (!hdArtEnabled) {
-            originalArtCache[targetKey]?.let { orig ->
+            originalArtCache.get(targetKey)?.let { orig ->
                 if (trackState.trackKey == targetKey) {
                     trackState = trackState.copy(albumArt = orig)
                 }
@@ -435,8 +439,8 @@ fun QuietVinylApp(
 
         val currentArt = trackState.albumArt
         val currentBmp = currentArt?.bitmap
-        if (currentArt != null && !originalArtCache.containsKey(targetKey)) {
-            originalArtCache[targetKey] = currentArt
+        if (currentArt != null && originalArtCache.get(targetKey) == null) {
+            originalArtCache.put(targetKey, currentArt)
         }
         if (currentBmp != null && currentBmp.width >= 500 && currentBmp.height >= 500) {
             return@LaunchedEffect
@@ -610,8 +614,8 @@ fun QuietVinylApp(
         }
     }
 
-    // 5. 可自訂防燒屏機制
-    val anyPanelOpen = showCustomPanel || showAppearancePanel
+    // 5. 可自訂防烙印機制
+    val anyPanelOpen = showCustomPanel || showAppearancePanel || showGuideDialog
     var lastTouchTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isIdle by remember { mutableStateOf(false) }
 
@@ -717,12 +721,12 @@ fun QuietVinylApp(
         val maxSide = maxOf(realWidth, realHeight)
         val aspectRatio = maxSide / minSide.coerceAtLeast(1.dp)
 
-        // 三態螢幕辨識：近正方形小外螢幕 vs 橫屏 vs 直屏
+        // 三態螢幕辨識：近正方形小外螢幕 vs 橫向 vs 直向
         val isSquareScreen = aspectRatio < 1.22f && minSide < 520.dp
         val isLandscape = !isSquareScreen && realWidth > realHeight
 
         // 全局單一等比畫布縮放（Canvas Scaler）：
-        // 以三星 S25 Ultra（直屏 412×900dp / 橫屏 900×412dp / 外屏 380×380dp）為唯一設計基準，
+        // 以三星 S25 Ultra（直向 412×900dp / 橫向 900×412dp / 外螢幕 380×380dp）為唯一設計基準，
         // 透過覆寫播放器舞台的 LocalDensity，讓字體、歌詞、間距、按鍵與偏移以同一倍率無損放大，
         // 100% 鎖死視覺協調感，絕不被不同螢幕長寬比拉扯走樣
         val refW = when {
@@ -796,7 +800,7 @@ fun QuietVinylApp(
             BlurMaskFilter(with(density) { 14.dp.toPx() }, BlurMaskFilter.Blur.NORMAL)
         }
 
-        // 防燒屏像素微移
+        // 防烙印像素微移
         var shiftXTarget by remember { mutableStateOf(0.dp) }
         var shiftYTarget by remember { mutableStateOf(0.dp) }
         LaunchedEffect(isSquareScreen, anyPanelOpen, burnInConfig.enabled) {
@@ -814,13 +818,13 @@ fun QuietVinylApp(
         val shiftX by animateDpAsState(shiftXTarget, tween(2000), label = "shiftX")
         val shiftY by animateDpAsState(shiftYTarget, tween(2000), label = "shiftY")
 
-        val previewLyricsData = remember(context) {
+        val previewLyricsData = remember(context, appStrings.isEnglish) {
             val verName = try {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.18.00"
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.0"
             } catch (_: Exception) {
-                "0.18.00"
+                "1.0.0"
             }
-            LyricsRepository.previewLyrics(verName)
+            LyricsRepository.previewLyrics(verName, appStrings.isEnglish)
         }
         val activeLyrics = lyricsData ?: if (showCustomPanel) previewLyricsData else null
         val isLyricsLayoutOpen = tuning.lyricsEnabled && activeLyrics != null
@@ -1929,7 +1933,7 @@ fun QuietVinylApp(
             }
         }
 
-        // 防燒屏相對亮度遮罩（原生解析度全螢幕覆蓋）
+        // 防烙印相對亮度遮罩（原生解析度全螢幕覆蓋）
         if (animatedDimAlpha > 0.005f) {
             Box(
                 modifier = Modifier
@@ -1995,7 +1999,7 @@ fun QuietVinylApp(
         }
 
         // ============================================================
-        // 圖層 6：Material 3 Expressive 外觀與護屏面板（長按唱臂）
+        // 圖層 6：Material 3 Expressive 外觀與護螢幕面板（長按唱臂）
         // ============================================================
         AnimatedVisibility(
             visible = showAppearancePanel,
@@ -2013,6 +2017,7 @@ fun QuietVinylApp(
                     selectedThemeId = id
                     prefs.edit().putString("theme_id", id).apply()
                     VinylWidgetProvider.syncFromSystem(context, forceRender = true)
+                    TurntableWidgetProvider.syncFromSystem(context, forceRender = true)
                 },
                 onUpdateBg = { newBg ->
                     bgConfig = newBg
@@ -2078,7 +2083,7 @@ fun QuietVinylApp(
                         burnInConfig = BurnInStorage.load(prefs)
                         selectedThemeId = prefs.getString("theme_id", "dynamic") ?: "dynamic"
                         pureViewEnabled = PureViewStorage.load(prefs)
-                        hdArtEnabled = prefs.getBoolean("hd_art_enabled", false)
+                        hdArtEnabled = prefs.getBoolean("hd_art_enabled", true)
                         VinylWidgetProvider.syncFromSystem(context, forceRender = true)
                         TurntableWidgetProvider.syncFromSystem(context, forceRender = true)
                     }
@@ -2088,6 +2093,29 @@ fun QuietVinylApp(
                 onSelectLanguage = { mode ->
                     appLangMode = mode
                     prefs.edit().putString("app_lang", mode).apply()
+                },
+                onOpenGuide = {
+                    showAppearancePanel = false
+                    showCustomPanel = false
+                    showGuideDialog = true
+                }
+            )
+        }
+
+        // ============================================================
+        // 圖層 7：首次開啟手勢教學彈窗（可隨時於唱臂設定分頁重開）
+        // ============================================================
+        AnimatedVisibility(
+            visible = showGuideDialog,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            GestureGuideDialog(
+                theme = theme,
+                onDismiss = {
+                    showGuideDialog = false
+                    prefs.edit().putBoolean("has_seen_guide_v1", true).apply()
                 }
             )
         }

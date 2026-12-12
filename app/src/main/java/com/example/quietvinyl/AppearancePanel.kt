@@ -133,7 +133,7 @@ private fun DrawScope.drawShieldGlyph(color: Color) {
 }
 
 /**
- * 長按唱臂喚出的 Material 3 Expressive「外觀與護屏」面板（對齊網頁版 v21）
+ * 長按唱臂喚出的 Material 3 Expressive「外觀與護螢幕」面板（對齊網頁版 v21）
  */
 @Composable
 fun AppearancePanel(
@@ -159,12 +159,13 @@ fun AppearancePanel(
     onImportPreset: (String) -> Boolean = { false },
     appLangMode: String = "system",
     onSelectLanguage: (String) -> Unit = {},
+    onOpenGuide: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val s = LocalAppStrings.current
-    var activeTab by remember { mutableIntStateOf(0) }     // 0 = 背景, 1 = 盤面, 2 = 配色, 3 = 護屏, 4 = 設定
+    var activeTab by remember { mutableIntStateOf(0) }     // 0 = 背景, 1 = 盤面, 2 = 配色, 3 = 護螢幕, 4 = 設定
     var bgCategory by remember { mutableIntStateOf(0) }    // 0 = 質感, 1 = 取景
     var activeScrubId by remember { mutableStateOf<String?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
@@ -234,7 +235,7 @@ fun AppearancePanel(
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                // 頂部標題與無文字純圖標操作鍵
+                // 頂部標題與無文字純圖示操作鍵
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1015,6 +1016,36 @@ fun AppearancePanel(
                                     fontSize = 11.sp,
                                     lineHeight = 15.5.sp
                                 )
+
+                                val guideInter = remember { MutableInteractionSource() }
+                                val guidePressed by guideInter.collectIsPressedAsState()
+                                val guideScale by animateFloatAsState(
+                                    targetValue = if (guidePressed) 0.96f else 1f,
+                                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                    label = "openGuideScale"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(40.dp)
+                                        .scale(guideScale)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(theme.playPill)
+                                        .clickable(interactionSource = guideInter, indication = null) {
+                                            if (!isScrubbing) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onOpenGuide()
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = s.openGestureGuide,
+                                        color = theme.soft,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
                     }
@@ -1165,7 +1196,7 @@ fun AppearancePanel(
                         }
                     )
 
-                    // Material 3 Expressive 純圖標底部操作列（取消 × / 套用 ✓）
+                    // Material 3 Expressive 純圖示底部操作列（取消 × / 套用 ✓）
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1246,7 +1277,7 @@ fun AppearancePanel(
 }
 
 /**
- * 空白蠟區刻字模式（無 / 規格 / 曲長 / 自訂）Material 3 Expressive 純圖標
+ * 空白蠟區刻字模式（無 / 規格 / 曲長 / 自訂）Material 3 Expressive 純圖示
  */
 private fun DrawScope.drawDeadWaxModeGlyph(mode: DeadWaxMode, color: Color) {
     val sw = 1.75.dp.toPx()
@@ -1297,7 +1328,7 @@ private fun DrawScope.drawDeadWaxModeGlyph(mode: DeadWaxMode, color: Color) {
 }
 
 /**
- * 設定分頁極簡齒輪圖標（Material 3 Expressive 風格）
+ * 設定分頁極簡齒輪圖示（Material 3 Expressive 風格）
  */
 private fun DrawScope.drawSettingsGlyph(color: Color) {
     val w = size.width

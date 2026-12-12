@@ -44,14 +44,22 @@ class MediaNotificationListener : NotificationListenerService() {
         super.onDestroy()
         if (instance === this) instance = null
     }
+    private fun isMediaNotification(sbn: android.service.notification.StatusBarNotification?): Boolean {
+        val n = sbn?.notification ?: return false
+        if (n.category == Notification.CATEGORY_TRANSPORT) return true
+        return n.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true
+    }
+
     override fun onNotificationPosted(sbn: android.service.notification.StatusBarNotification?) {
         super.onNotificationPosted(sbn)
+        if (!isMediaNotification(sbn)) return
         VinylWidgetProvider.syncFromSystem(this)
         TurntableWidgetProvider.syncFromSystem(this)
     }
 
     override fun onNotificationRemoved(sbn: android.service.notification.StatusBarNotification?) {
         super.onNotificationRemoved(sbn)
+        if (!isMediaNotification(sbn)) return
         VinylWidgetProvider.syncFromSystem(this)
         TurntableWidgetProvider.syncFromSystem(this)
     }

@@ -25,12 +25,12 @@ enum class LayoutProfileKey(
     val displayName: String,
     val isZoomed: Boolean
 ) {
-    SQUARE_CLASSIC("square_classic", "外屏經典", false),
-    SQUARE_ZOOMED("square_zoomed", "外屏放大", true),
-    PORTRAIT_CLASSIC("tall_classic", "直屏經典", false),
-    PORTRAIT_ZOOMED("tall_zoomed", "直屏放大", true),
-    LANDSCAPE_CLASSIC("land_classic", "橫屏經典", false),
-    LANDSCAPE_ZOOMED("land_zoomed", "橫屏放大", true);
+    SQUARE_CLASSIC("square_classic", "外螢幕經典", false),
+    SQUARE_ZOOMED("square_zoomed", "外螢幕放大", true),
+    PORTRAIT_CLASSIC("tall_classic", "直向經典", false),
+    PORTRAIT_ZOOMED("tall_zoomed", "直向放大", true),
+    LANDSCAPE_CLASSIC("land_classic", "橫向經典", false),
+    LANDSCAPE_ZOOMED("land_zoomed", "橫向放大", true);
 
     companion object {
         fun resolve(

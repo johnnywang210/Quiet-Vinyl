@@ -465,7 +465,7 @@ fun VinylDiscVisual(
 }
 
 // =========================================================================
-// 共用 Material 3 Expressive 面板右上角純圖標鍵（箭頭＋勾選，零中文）與形變圖標分頁列
+// 共用 Material 3 Expressive 面板右上角純圖示鍵（箭頭＋勾選，零中文）與形變圖示分頁列
 // =========================================================================
 
 @Composable
@@ -942,7 +942,7 @@ fun CustomizationPanel(
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                // 頂部標題與無文字純圖標操作鍵
+                // 頂部標題與無文字純圖示操作鍵
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1044,8 +1044,18 @@ fun CustomizationPanel(
                     Spacer(modifier = Modifier.height(10.dp))
                 }
 
-                // 可捲動內容區（保留微幅陰影餘裕，避免拖曳時數值柔影被切線截斷）
+                // 可捲動內容區（套用與外觀面板一致的 AnimatedContent 高度平滑展開／收起動畫）
                 val maxBodyHeight = (screenHeightDp * 0.54f).coerceIn(180f, 440f).dp
+                AnimatedContent(
+                    targetState = layoutCategory,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + scaleIn(
+                            initialScale = 0.96f,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                        )) togetherWith fadeOut(tween(120))
+                    },
+                    label = "layoutTabSwitch"
+                ) { activeCategory ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1053,7 +1063,7 @@ fun CustomizationPanel(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    when (layoutCategory) {
+                    when (activeCategory) {
                         0 -> {
                             Column(
                                 modifier = Modifier
@@ -1214,7 +1224,7 @@ fun CustomizationPanel(
                         }
 
                         3 -> {
-                            // 第一行：進度條圖標
+                            // 第一行：進度條圖示
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1226,7 +1236,7 @@ fun CustomizationPanel(
                                     drawControlsGlyph(theme.accent, seekOnly = true)
                                 }
                             }
-                            // 第二行：上下圖標 + 進度條上下滑桿
+                            // 第二行：上下圖示 + 進度條上下滑桿
                             ExpressiveSlider(
                                 label = s.lblSeekY,
                                 value = tuning.seekOffsetY,
@@ -1241,7 +1251,7 @@ fun CustomizationPanel(
                                 },
                                 onValueChange = { onUpdateTuning(tuning.copy(seekOffsetY = it)) }
                             )
-                            // 第三行：大小圖標 + 進度條大小滑桿
+                            // 第三行：大小圖示 + 進度條大小滑桿
                             ExpressiveSlider(
                                 label = s.lblSeekW,
                                 value = tuning.seekWidthScale,
@@ -1257,7 +1267,7 @@ fun CustomizationPanel(
                                 onValueChange = { onUpdateTuning(tuning.copy(seekWidthScale = it)) }
                             )
                             if (!controlsHidden) {
-                                // 第四行：按鈕圖標
+                                // 第四行：按鈕圖示
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1269,7 +1279,7 @@ fun CustomizationPanel(
                                         drawControlsGlyph(theme.accent, seekOnly = false)
                                     }
                                 }
-                                // 第五行：上下圖標 + 按鈕上下滑桿
+                                // 第五行：上下圖示 + 按鈕上下滑桿
                                 ExpressiveSlider(
                                     label = s.lblCtrlY,
                                     value = tuning.controlsOffsetY,
@@ -1284,7 +1294,7 @@ fun CustomizationPanel(
                                     },
                                     onValueChange = { onUpdateTuning(tuning.copy(controlsOffsetY = it)) }
                                 )
-                                // 第六行：大小圖標 + 按鈕大小滑桿
+                                // 第六行：大小圖示 + 按鈕大小滑桿
                                 ExpressiveSlider(
                                     label = s.lblCtrlScale,
                                     value = tuning.controlsScale,
@@ -1491,6 +1501,7 @@ fun CustomizationPanel(
                             )
                         }
                     }
+                }
                 }
 
 
@@ -2101,7 +2112,7 @@ internal fun ExpressiveSlider(
                             }
                         }
 
-                        // Material 3 Expressive 純圖標操作列（取消 × / 套用 ✓）
+                        // Material 3 Expressive 純圖示操作列（取消 × / 套用 ✓）
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -2473,6 +2484,7 @@ fun SeekableProgressBar(
 
 @Composable
 fun PermissionScreen(onRequestPermission: () -> Unit) {
+    val s = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2489,7 +2501,7 @@ fun PermissionScreen(onRequestPermission: () -> Unit) {
         )
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "請開啟「通知讀取權限」\n以同步背景音樂播放（Spotify、YT Music 等）",
+            text = s.permissionMessage,
             color = OceanThemeColors.muted,
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
@@ -2504,7 +2516,7 @@ fun PermissionScreen(onRequestPermission: () -> Unit) {
                 contentColor = OceanThemeColors.soft
             )
         ) {
-            Text(text = "前往開啟權限", fontSize = 13.sp)
+            Text(text = s.permissionButton, fontSize = 13.sp)
         }
     }
 }
@@ -2751,6 +2763,181 @@ internal fun DrawScope.drawSliderGlyph(label: String, color: Color) {
             // 通用進度條/滑桿符號
             drawLine(color, Offset(w * 0.16f, cy), Offset(w * 0.84f, cy), sw, StrokeCap.Round)
             drawCircle(color, 2.4.dp.toPx(), Offset(w * 0.60f, cy))
+        }
+    }
+}
+
+
+/**
+ * 首次開啟與設定頁共用的 Material 3 Expressive 極簡手勢教學彈窗（支援中英雙語）
+ */
+@Composable
+fun GestureGuideDialog(
+    theme: VinylThemeColors,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val s = LocalAppStrings.current
+    val haptic = LocalHapticFeedback.current
+    val dismissInter = remember { MutableInteractionSource() }
+    val dismissPressed by dismissInter.collectIsPressedAsState()
+    val dismissScale by animateFloatAsState(
+        targetValue = if (dismissPressed) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "guideDismissScale"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(OledBlack.copy(alpha = 0.72f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onDismiss() }
+            .padding(horizontal = 20.dp, vertical = 20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = theme.surface.copy(alpha = 0.98f),
+            modifier = Modifier
+                .widthIn(max = 380.dp)
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(theme.trackBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.size(19.dp)) {
+                            drawDiscGlyph(theme.accent)
+                        }
+                    }
+                    Text(
+                        text = s.guideTitle,
+                        color = theme.soft,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Text(
+                    text = s.guideSubtitle,
+                    color = theme.muted,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GuideGestureRow(
+                        title = s.guideDiscTitle,
+                        desc = s.guideDiscDesc,
+                        theme = theme
+                    ) { drawDiscGlyph(it) }
+
+                    GuideGestureRow(
+                        title = s.guideArmTitle,
+                        desc = s.guideArmDesc,
+                        theme = theme
+                    ) { drawTonearmGlyph(it) }
+
+                    GuideGestureRow(
+                        title = s.guideTitleTitle,
+                        desc = s.guideTitleDesc,
+                        theme = theme
+                    ) { drawTitleGlyph(it) }
+
+                    GuideGestureRow(
+                        title = s.guideScrubTitle,
+                        desc = s.guideScrubDesc,
+                        theme = theme
+                    ) { drawGestureGlyph(it) }
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .scale(dismissScale)
+                        .clip(CircleShape)
+                        .background(theme.accent)
+                        .clickable(interactionSource = dismissInter, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDismiss()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = s.guideGotIt,
+                        color = OledBlack,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideGestureRow(
+    title: String,
+    desc: String,
+    theme: VinylThemeColors,
+    drawGlyph: DrawScope.(Color) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(theme.trackBg.copy(alpha = 0.72f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(theme.playPill),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(18.dp)) {
+                drawGlyph(theme.accent)
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                color = theme.soft,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = desc,
+                color = theme.muted,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
+            )
         }
     }
 }

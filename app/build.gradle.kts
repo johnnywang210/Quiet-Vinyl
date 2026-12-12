@@ -10,11 +10,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.quietvinyl"
+        applicationId = "dev.quietvinyl.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1800
-        versionName = "0.18.00"
+        versionCode = 10000
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
