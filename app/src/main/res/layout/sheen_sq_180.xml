@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ProgressBar xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/sheen_progress"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:minWidth="0dp"
+    android:minHeight="0dp"
+    android:maxWidth="600dp"
+    android:maxHeight="600dp"
+    android:indeterminate="true"
+    android:indeterminateOnly="true"
+    android:indeterminateDuration="9000"
+    android:indeterminateTintMode="src_in"
+    android:interpolator="@android:anim/linear_interpolator"
+    android:indeterminateDrawable="@drawable/rot_sheen_sq_180" />

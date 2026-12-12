@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Quiet Vinyl</string>
+    <string name="widget_vinyl_label">純黑膠</string>
+    <string name="widget_turntable_label">極簡唱片機</string>
+</resources>
